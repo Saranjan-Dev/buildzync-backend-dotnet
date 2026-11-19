@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\BuildZync.Api\BuildZync.Api.csproj" />
+    <ProjectReference Include="..\..\src\BuildZync.Domain\BuildZync.Domain.csproj" />
     <ProjectReference Include="..\..\src\BuildZync.Infrastructure\BuildZync.Infrastructure.csproj" />
   </ItemGroup>
 
