@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "dgSpecHash": "+G4RxJlvFyY=",
+  "success": true,
+  "projectFilePath": "h:\\buildzync-workspace\\buildzync-backend-dotnet\\src\\BuildZync.Application\\BuildZync.Application.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\ACER\\AppData\\Local\\Temp\\cursor-sandbox-cache\\c462950876871480cf74069c368a63ac\\nuget\\microsoft.extensions.configuration.abstractions\\8.0.0\\microsoft.extensions.configuration.abstractions.8.0.0.nupkg.sha512",
+    "C:\\Users\\ACER\\AppData\\Local\\Temp\\cursor-sandbox-cache\\c462950876871480cf74069c368a63ac\\nuget\\microsoft.extensions.dependencyinjection.abstractions\\8.0.2\\microsoft.extensions.dependencyinjection.abstractions.8.0.2.nupkg.sha512",
+    "C:\\Users\\ACER\\AppData\\Local\\Temp\\cursor-sandbox-cache\\c462950876871480cf74069c368a63ac\\nuget\\microsoft.extensions.diagnostics.abstractions\\8.0.1\\microsoft.extensions.diagnostics.abstractions.8.0.1.nupkg.sha512",
+    "C:\\Users\\ACER\\AppData\\Local\\Temp\\cursor-sandbox-cache\\c462950876871480cf74069c368a63ac\\nuget\\microsoft.extensions.fileproviders.abstractions\\8.0.0\\microsoft.extensions.fileproviders.abstractions.8.0.0.nupkg.sha512",
+    "C:\\Users\\ACER\\AppData\\Local\\Temp\\cursor-sandbox-cache\\c462950876871480cf74069c368a63ac\\nuget\\microsoft.extensions.hosting.abstractions\\8.0.1\\microsoft.extensions.hosting.abstractions.8.0.1.nupkg.sha512",
+    "C:\\Users\\ACER\\AppData\\Local\\Temp\\cursor-sandbox-cache\\c462950876871480cf74069c368a63ac\\nuget\\microsoft.extensions.logging.abstractions\\8.0.2\\microsoft.extensions.logging.abstractions.8.0.2.nupkg.sha512",
+    "C:\\Users\\ACER\\AppData\\Local\\Temp\\cursor-sandbox-cache\\c462950876871480cf74069c368a63ac\\nuget\\microsoft.extensions.options\\8.0.2\\microsoft.extensions.options.8.0.2.nupkg.sha512",
+    "C:\\Users\\ACER\\AppData\\Local\\Temp\\cursor-sandbox-cache\\c462950876871480cf74069c368a63ac\\nuget\\microsoft.extensions.primitives\\8.0.0\\microsoft.extensions.primitives.8.0.0.nupkg.sha512"
+  ],
+  "logs": []
+}

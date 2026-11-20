@@ -1,0 +1,12 @@
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\bin\Debug\net8.0\BuildZync.Contracts.deps.json
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\bin\Debug\net8.0\BuildZync.Contracts.dll
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\bin\Debug\net8.0\BuildZync.Contracts.pdb
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\obj\Debug\net8.0\BuildZync.Contracts.GeneratedMSBuildEditorConfig.editorconfig
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\obj\Debug\net8.0\BuildZync.Contracts.AssemblyInfoInputs.cache
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\obj\Debug\net8.0\BuildZync.Contracts.AssemblyInfo.cs
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\obj\Debug\net8.0\BuildZync.Contracts.csproj.CoreCompileInputs.cache
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\obj\Debug\net8.0\BuildZync.Contracts.sourcelink.json
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\obj\Debug\net8.0\BuildZync.Contracts.dll
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\obj\Debug\net8.0\refint\BuildZync.Contracts.dll
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\obj\Debug\net8.0\BuildZync.Contracts.pdb
+h:\buildzync-workspace\buildzync-backend-dotnet\src\BuildZync.Contracts\obj\Debug\net8.0\ref\BuildZync.Contracts.dll
