@@ -1,6 +1,6 @@
 namespace BuildZync.Contracts.Modules.HandoverReviews;
 
-/// <summary>Provisional handover package summary. Upload alone does not complete a project.</summary>
+/// <summary>Handover package summary (M8-01). Upload alone does not publish or complete a project.</summary>
 public sealed record HandoverPackageSummaryDto(
     Guid HandoverId,
     Guid ProjectId,

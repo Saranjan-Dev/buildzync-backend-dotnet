@@ -15,6 +15,9 @@ public static class Dev2ModuleServiceCollectionExtensions
     public static IServiceCollection AddDev2ActiveAndAdminSkeletons(this IServiceCollection services)
     {
         services.AddSingleton<AdminMetadataProjectionPolicy>();
+        services.AddSingleton<AdminAnnouncementProjectionPolicy>();
+        services.AddSingleton<AdminSettingsProjectionPolicy>();
+        services.AddSingleton<AdminUserOrgProjectionPolicy>();
         return services;
     }
 

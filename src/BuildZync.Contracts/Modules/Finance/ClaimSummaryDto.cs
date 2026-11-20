@@ -3,7 +3,7 @@ using BuildZync.Contracts.Common;
 namespace BuildZync.Contracts.Modules.Finance;
 
 /// <summary>
-/// Provisional claim summary. External remittance proof != PM bank verification.
+/// Claim summary (M6-08). External remittance proof ≠ PM bank verification (M6-09).
 /// </summary>
 public sealed record ClaimSummaryDto(
     Guid ClaimId,

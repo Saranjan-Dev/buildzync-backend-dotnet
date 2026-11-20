@@ -1,6 +1,6 @@
 namespace BuildZync.Application.Features.Documents;
 
-/// <summary>M0-08 application skeleton marker for Documents.</summary>
+/// <summary>M6-05 Documents feature marker — upload/revision/PM publish projections.</summary>
 public static class DocumentsFeatureMarker
 {
     public const string FeatureName = "Documents";

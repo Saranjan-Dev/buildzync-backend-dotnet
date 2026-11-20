@@ -19,7 +19,11 @@ public static class AdminGovernanceEndpointExtensions
                 module = AdminGovernanceModule.Name,
                 maturity = "DESIGN_PROPOSED",
                 projection = "metadata-only-by-default",
-                note = "Requires Dev1 Admin MFA session before INTEGRATED acceptance."
+                userOrgSlice = "M7-03",
+                registrySlice = "M7-04",
+                announcementSlice = "M7-05",
+                settingsSlice = "M7-06",
+                note = "Domain user/org/registry/announcements/settings ready; HTTP handlers await Dev1 MFA + M7-11 integrate."
             }))
             .WithName("ListAdminGovernanceModules");
 
@@ -41,7 +45,7 @@ public static class AdminGovernanceEndpointExtensions
                 {
                     title = "Not Implemented",
                     status = 501,
-                    detail = "Dev2 Admin governance skeleton endpoint. Business handlers pending M7 implementation."
+                    detail = "Dev2 Admin governance skeleton. M7-03..06 domain ready; HTTP wiring pending MFA + M7-11."
                 },
                 statusCode: StatusCodes.Status501NotImplemented))
             .WithName(name);

@@ -8,4 +8,8 @@ public static class AdminGovernanceModule
 {
     public const string Name = "AdminGovernance";
     public const string OwnerDeveloper = "Dev2";
+    public const string UserOrgSlice = "M7-03";
+    public const string RegistrySlice = "M7-04";
+    public const string AnnouncementSlice = "M7-05";
+    public const string SettingsSlice = "M7-06";
 }
