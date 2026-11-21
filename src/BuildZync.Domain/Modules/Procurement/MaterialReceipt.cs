@@ -1,18 +1,36 @@
 namespace BuildZync.Domain.Modules.Procurement;
 
-/// <summary>Supervisor-attested physical GRN (DB v3.2 T32). PM cannot impersonate attestation.</summary>
-public sealed record MaterialReceipt(
-    Guid Id,
-    Guid PurchaseOrderId,
-    Guid ProjectId,
-    Guid GateKeeperSupervisorUserId,
-    string GrnNumber,
-    DateOnly ReceivedDate,
-    string DeliveryNoteNo,
-    string VehicleNo,
-    ReceiptConditionStatus ConditionStatus,
-    GrnReviewStatus ReviewStatus,
-    DateTimeOffset CreatedAt,
-    IReadOnlyList<MaterialReceiptLine> Lines,
-    string? DiscrepanciesNote = null,
-    bool PublishedToOwner = false);
+public class MaterialReceipt
+{
+    public required string Id { get; set; }
+
+    public required string PoId { get; set; }
+
+    public required string ProjectId { get; set; }
+
+    public required string GateKeeperUserId { get; set; }
+
+    public required string GrnNumber { get; set; }
+
+    public DateOnly ReceivedDate { get; set; }
+
+    public required string DeliveryNoteNo { get; set; }
+
+    public required string VehicleNo { get; set; }
+
+    public required string ItemsReceived { get; set; }
+
+    public required string ConditionStatus { get; set; }
+
+    public required string DeliverySlipPhotoUrl { get; set; }
+
+    public string? DiscrepanciesNote { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public string ReviewStatus { get; set; } = "Submitted";
+
+    public bool PublishedToOwner { get; set; } = false;
+
+    public string? ReviewedByPmUserId { get; set; }
+}

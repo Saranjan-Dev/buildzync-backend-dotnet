@@ -99,6 +99,7 @@ public class ProcurementLifecycleTests
         Assert.False(denied.IsSuccess);
         Assert.Equal(ProcurementErrorCode.SupplierLoginDenied, denied.Error!.Code);
         Assert.Null(typeof(ExternalVendor).GetProperty("UserId"));
+        Assert.Null(typeof(ExternalVendorBehavior).GetProperty("UserId"));
     }
 
     [Fact]
@@ -129,6 +130,6 @@ public class ProcurementLifecycleTests
     private static ActorContext Pm() =>
         new(PmId, ActorRole.ContractorPm, OrgId, [ProjectId], false);
 
-    private static ExternalVendor Vendor() =>
+    private static ExternalVendorBehavior Vendor() =>
         new(VendorId, OrgId, "Tokyo Cement", "Sales Desk", "+94112345678", "Cement", true);
 }

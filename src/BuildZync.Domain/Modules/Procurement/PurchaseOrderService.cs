@@ -7,8 +7,8 @@ public static class PurchaseOrderService
 {
     public static ProcurementResult<PurchaseOrderIssueResult> Issue(
         ActorContext pm,
-        MaterialRequest request,
-        ExternalVendor vendor,
+        MaterialRequestBehavior request,
+        ExternalVendorBehavior vendor,
         Guid organisationId,
         string poNumber,
         long totalAmountMinorUnits,
@@ -42,7 +42,7 @@ public static class PurchaseOrderService
         }
 
         // Ensure vendor record has no login surface
-        if (typeof(ExternalVendor).GetProperty("UserId") is not null)
+        if (typeof(ExternalVendorBehavior).GetProperty("UserId") is not null)
         {
             return ProcurementResult<PurchaseOrderIssueResult>.Fail(
                 ProcurementErrorCode.SupplierLoginDenied,
@@ -53,7 +53,7 @@ public static class PurchaseOrderService
         if (!ordered.IsSuccess)
             return ProcurementResult<PurchaseOrderIssueResult>.Fail(ordered.Error!.Code, ordered.Error.Message);
 
-        var po = new ExternalPurchaseOrder(
+        var po = new ExternalPurchaseOrderBehavior(
             poId ?? Guid.NewGuid(),
             request.ProjectId,
             organisationId,
@@ -70,51 +70,51 @@ public static class PurchaseOrderService
             new PurchaseOrderIssueResult(po, ordered.Value!));
     }
 
-    public static ProcurementResult<ExternalPurchaseOrder> Transition(
+    public static ProcurementResult<ExternalPurchaseOrderBehavior> Transition(
         ActorContext pm,
-        ExternalPurchaseOrder po,
+        ExternalPurchaseOrderBehavior po,
         PurchaseOrderStatus toStatus,
         long expectedRowVersion)
     {
         var scope = ProcurementActorScope.EnsureAssignedPm(pm, po.ProjectId);
         if (!scope.IsSuccess)
-            return ProcurementResult<ExternalPurchaseOrder>.Fail(scope.Error!.Code, scope.Error.Message);
+            return ProcurementResult<ExternalPurchaseOrderBehavior>.Fail(scope.Error!.Code, scope.Error.Message);
 
         if (expectedRowVersion != po.RowVersion)
         {
-            return ProcurementResult<ExternalPurchaseOrder>.Fail(
+            return ProcurementResult<ExternalPurchaseOrderBehavior>.Fail(
                 ProcurementErrorCode.StaleRevision,
                 $"Stale PO row_version: expected {expectedRowVersion}, actual {po.RowVersion}.");
         }
 
         if (!CanTransition(po.Status, toStatus))
         {
-            return ProcurementResult<ExternalPurchaseOrder>.Fail(
+            return ProcurementResult<ExternalPurchaseOrderBehavior>.Fail(
                 ProcurementErrorCode.InvalidPoState,
                 $"PO transition {po.Status} → {toStatus} is not allowed.");
         }
 
-        return ProcurementResult<ExternalPurchaseOrder>.Ok(po with
+        return ProcurementResult<ExternalPurchaseOrderBehavior>.Ok(po with
         {
             Status = toStatus,
             RowVersion = po.RowVersion + 1
         });
     }
 
-    public static ProcurementResult<(ExternalPurchaseOrder Po, MaterialRequest Request)> CloseAndFulfill(
+    public static ProcurementResult<(ExternalPurchaseOrderBehavior Po, MaterialRequestBehavior Request)> CloseAndFulfill(
         ActorContext pm,
-        ExternalPurchaseOrder po,
-        MaterialRequest request,
+        ExternalPurchaseOrderBehavior po,
+        MaterialRequestBehavior request,
         long expectedRowVersion)
     {
         var closed = Transition(pm, po, PurchaseOrderStatus.Closed, expectedRowVersion);
         if (!closed.IsSuccess)
-            return ProcurementResult<(ExternalPurchaseOrder, MaterialRequest)>.Fail(
+            return ProcurementResult<(ExternalPurchaseOrderBehavior, MaterialRequestBehavior)>.Fail(
                 closed.Error!.Code, closed.Error.Message);
 
         if (request.Id != po.MaterialRequestId)
         {
-            return ProcurementResult<(ExternalPurchaseOrder, MaterialRequest)>.Fail(
+            return ProcurementResult<(ExternalPurchaseOrderBehavior, MaterialRequestBehavior)>.Fail(
                 ProcurementErrorCode.ValidationFailed,
                 "Material request does not match PO.material_request_id.");
         }
@@ -123,10 +123,10 @@ public static class PurchaseOrderService
         // CloseAndFulfill expects request already Ordered.
         var fulfilled = MaterialRequestService.MarkFulfilled(request);
         if (!fulfilled.IsSuccess)
-            return ProcurementResult<(ExternalPurchaseOrder, MaterialRequest)>.Fail(
+            return ProcurementResult<(ExternalPurchaseOrderBehavior, MaterialRequestBehavior)>.Fail(
                 fulfilled.Error!.Code, fulfilled.Error.Message);
 
-        return ProcurementResult<(ExternalPurchaseOrder, MaterialRequest)>.Ok(
+        return ProcurementResult<(ExternalPurchaseOrderBehavior, MaterialRequestBehavior)>.Ok(
             (closed.Value!, fulfilled.Value!));
     }
 

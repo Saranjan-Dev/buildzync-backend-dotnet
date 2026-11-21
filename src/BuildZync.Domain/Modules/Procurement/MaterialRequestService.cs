@@ -5,7 +5,7 @@ namespace BuildZync.Domain.Modules.Procurement;
 /// <summary>M6-01 material request create + PM approve/reject (Auth-independent).</summary>
 public static class MaterialRequestService
 {
-    public static ProcurementResult<MaterialRequest> Create(
+    public static ProcurementResult<MaterialRequestBehavior> Create(
         ActorContext supervisor,
         Guid projectId,
         Guid taskId,
@@ -19,25 +19,25 @@ public static class MaterialRequestService
     {
         var scope = ProcurementActorScope.EnsureAssignedSupervisor(supervisor, projectId);
         if (!scope.IsSuccess)
-            return ProcurementResult<MaterialRequest>.Fail(scope.Error!.Code, scope.Error.Message);
+            return ProcurementResult<MaterialRequestBehavior>.Fail(scope.Error!.Code, scope.Error.Message);
 
         if (string.IsNullOrWhiteSpace(materialName) ||
             string.IsNullOrWhiteSpace(specification) ||
             string.IsNullOrWhiteSpace(unit))
         {
-            return ProcurementResult<MaterialRequest>.Fail(
+            return ProcurementResult<MaterialRequestBehavior>.Fail(
                 ProcurementErrorCode.ValidationFailed,
                 "material_name, specification and unit are required.");
         }
 
         if (requestedQty <= 0)
         {
-            return ProcurementResult<MaterialRequest>.Fail(
+            return ProcurementResult<MaterialRequestBehavior>.Fail(
                 ProcurementErrorCode.ValidationFailed,
                 "requested_qty must be greater than zero.");
         }
 
-        var request = new MaterialRequest(
+        var request = new MaterialRequestBehavior(
             requestId ?? Guid.NewGuid(),
             projectId,
             taskId,
@@ -50,26 +50,26 @@ public static class MaterialRequestService
             MaterialRequestStatus.PendingPM,
             createdAt);
 
-        return ProcurementResult<MaterialRequest>.Ok(request);
+        return ProcurementResult<MaterialRequestBehavior>.Ok(request);
     }
 
-    public static ProcurementResult<MaterialRequest> ApproveForQuote(
+    public static ProcurementResult<MaterialRequestBehavior> ApproveForQuote(
         ActorContext pm,
-        MaterialRequest request,
+        MaterialRequestBehavior request,
         DateTimeOffset reviewedAt)
     {
         var scope = ProcurementActorScope.EnsureAssignedPm(pm, request.ProjectId);
         if (!scope.IsSuccess)
-            return ProcurementResult<MaterialRequest>.Fail(scope.Error!.Code, scope.Error.Message);
+            return ProcurementResult<MaterialRequestBehavior>.Fail(scope.Error!.Code, scope.Error.Message);
 
         if (request.Status != MaterialRequestStatus.PendingPM)
         {
-            return ProcurementResult<MaterialRequest>.Fail(
+            return ProcurementResult<MaterialRequestBehavior>.Fail(
                 ProcurementErrorCode.InvalidRequestState,
                 $"ApproveForQuote requires PendingPM, was {request.Status}.");
         }
 
-        return ProcurementResult<MaterialRequest>.Ok(request with
+        return ProcurementResult<MaterialRequestBehavior>.Ok(request with
         {
             Status = MaterialRequestStatus.ApprovedForQuote,
             ReviewedByPmUserId = pm.UserId,
@@ -77,30 +77,30 @@ public static class MaterialRequestService
         });
     }
 
-    public static ProcurementResult<MaterialRequest> Reject(
+    public static ProcurementResult<MaterialRequestBehavior> Reject(
         ActorContext pm,
-        MaterialRequest request,
+        MaterialRequestBehavior request,
         string reason)
     {
         var scope = ProcurementActorScope.EnsureAssignedPm(pm, request.ProjectId);
         if (!scope.IsSuccess)
-            return ProcurementResult<MaterialRequest>.Fail(scope.Error!.Code, scope.Error.Message);
+            return ProcurementResult<MaterialRequestBehavior>.Fail(scope.Error!.Code, scope.Error.Message);
 
         if (request.Status != MaterialRequestStatus.PendingPM)
         {
-            return ProcurementResult<MaterialRequest>.Fail(
+            return ProcurementResult<MaterialRequestBehavior>.Fail(
                 ProcurementErrorCode.InvalidRequestState,
                 $"Reject requires PendingPM, was {request.Status}.");
         }
 
         if (string.IsNullOrWhiteSpace(reason))
         {
-            return ProcurementResult<MaterialRequest>.Fail(
+            return ProcurementResult<MaterialRequestBehavior>.Fail(
                 ProcurementErrorCode.ValidationFailed,
                 "rejection reason is required.");
         }
 
-        return ProcurementResult<MaterialRequest>.Ok(request with
+        return ProcurementResult<MaterialRequestBehavior>.Ok(request with
         {
             Status = MaterialRequestStatus.Rejected,
             ReviewedByPmUserId = pm.UserId,
@@ -108,29 +108,29 @@ public static class MaterialRequestService
         });
     }
 
-    public static ProcurementResult<MaterialRequest> MarkOrdered(MaterialRequest request)
+    public static ProcurementResult<MaterialRequestBehavior> MarkOrdered(MaterialRequestBehavior request)
     {
         if (request.Status != MaterialRequestStatus.ApprovedForQuote)
         {
-            return ProcurementResult<MaterialRequest>.Fail(
+            return ProcurementResult<MaterialRequestBehavior>.Fail(
                 ProcurementErrorCode.InvalidRequestState,
                 $"MarkOrdered requires ApprovedForQuote, was {request.Status}.");
         }
 
-        return ProcurementResult<MaterialRequest>.Ok(
+        return ProcurementResult<MaterialRequestBehavior>.Ok(
             request with { Status = MaterialRequestStatus.Ordered });
     }
 
-    public static ProcurementResult<MaterialRequest> MarkFulfilled(MaterialRequest request)
+    public static ProcurementResult<MaterialRequestBehavior> MarkFulfilled(MaterialRequestBehavior request)
     {
         if (request.Status != MaterialRequestStatus.Ordered)
         {
-            return ProcurementResult<MaterialRequest>.Fail(
+            return ProcurementResult<MaterialRequestBehavior>.Fail(
                 ProcurementErrorCode.InvalidRequestState,
                 $"MarkFulfilled requires Ordered, was {request.Status}.");
         }
 
-        return ProcurementResult<MaterialRequest>.Ok(
+        return ProcurementResult<MaterialRequestBehavior>.Ok(
             request with { Status = MaterialRequestStatus.Fulfilled });
     }
 }

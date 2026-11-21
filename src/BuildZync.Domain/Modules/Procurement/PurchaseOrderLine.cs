@@ -1,10 +1,24 @@
 namespace BuildZync.Domain.Modules.Procurement;
 
-/// <summary>DB v3.2 T67 <c>purchase_order_lines</c>. Unit rates stay PM-private at projection time.</summary>
-public sealed record PurchaseOrderLine(
-    Guid Id,
-    Guid PurchaseOrderId,
-    string ItemCode,
-    string ItemDescription,
-    string Unit,
-    decimal OrderedQty);
+public class PurchaseOrderLine
+{
+    public required string Id { get; set; }
+
+    public required string PurchaseOrderId { get; set; }
+
+    public string? MaterialRequestId { get; set; }
+
+    public required string ItemCode { get; set; }
+
+    public required string ItemDescription { get; set; }
+
+    public required string Unit { get; set; }
+
+    public decimal OrderedQty { get; set; }
+
+    public decimal UnitRateMinorUnits { get; set; }
+
+    public long LineAmountMinorUnits { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+}
