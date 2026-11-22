@@ -10,13 +10,13 @@ public static class GoodsReceiptService
 {
     public static ProcurementResult<GoodsReceiptAttestationResult> AttestPhysicalReceipt(
         ActorContext actor,
-        ExternalPurchaseOrder po,
-        IReadOnlyList<PurchaseOrderLine> poLines,
+        ExternalPurchaseOrderBehavior po,
+        IReadOnlyList<PurchaseOrderLineBehavior> poLines,
         string grnNumber,
         DateOnly receivedDate,
         string deliveryNoteNo,
         string vehicleNo,
-        IReadOnlyList<MaterialReceiptLine> lines,
+        IReadOnlyList<MaterialReceiptLineBehavior> lines,
         DateTimeOffset createdAt,
         string? discrepanciesNote = null,
         Guid? receiptId = null)
@@ -97,7 +97,7 @@ public static class GoodsReceiptService
             ? GrnReviewStatus.ExceptionPending
             : GrnReviewStatus.Submitted;
 
-        var receipt = new MaterialReceipt(
+        var receipt = new MaterialReceiptBehavior(
             receiptId ?? Guid.NewGuid(),
             po.Id,
             po.ProjectId,
@@ -127,31 +127,31 @@ public static class GoodsReceiptService
                 HasQuantityException: exceptions.Count > 0));
     }
 
-    public static ProcurementResult<MaterialReceipt> ResolveExceptionByPm(
+    public static ProcurementResult<MaterialReceiptBehavior> ResolveExceptionByPm(
         ActorContext pm,
-        MaterialReceipt receipt,
+        MaterialReceiptBehavior receipt,
         string resolutionNote)
     {
         var scope = ProcurementActorScope.EnsureAssignedPm(pm, receipt.ProjectId);
         if (!scope.IsSuccess)
-            return ProcurementResult<MaterialReceipt>.Fail(scope.Error!.Code, scope.Error.Message);
+            return ProcurementResult<MaterialReceiptBehavior>.Fail(scope.Error!.Code, scope.Error.Message);
 
         if (receipt.ReviewStatus != GrnReviewStatus.ExceptionPending)
         {
-            return ProcurementResult<MaterialReceipt>.Fail(
+            return ProcurementResult<MaterialReceiptBehavior>.Fail(
                 ProcurementErrorCode.InvalidGrn,
                 $"PM resolve requires ExceptionPending, was {receipt.ReviewStatus}.");
         }
 
         if (string.IsNullOrWhiteSpace(resolutionNote))
         {
-            return ProcurementResult<MaterialReceipt>.Fail(
+            return ProcurementResult<MaterialReceiptBehavior>.Fail(
                 ProcurementErrorCode.ValidationFailed,
                 "resolution note is required.");
         }
 
         // PM resolves commercial exception — does not rewrite physical attestation actor.
-        return ProcurementResult<MaterialReceipt>.Ok(receipt with
+        return ProcurementResult<MaterialReceiptBehavior>.Ok(receipt with
         {
             ReviewStatus = GrnReviewStatus.Resolved,
             DiscrepanciesNote = string.IsNullOrWhiteSpace(receipt.DiscrepanciesNote)
@@ -160,7 +160,7 @@ public static class GoodsReceiptService
         });
     }
 
-    private static QuantityException? ClassifyException(PurchaseOrderLine poLine, MaterialReceiptLine line)
+    private static QuantityException? ClassifyException(PurchaseOrderLineBehavior poLine, MaterialReceiptLineBehavior line)
     {
         if (line.RejectedQty > 0 || line.DamagedQty > 0)
         {
@@ -191,7 +191,7 @@ public static class GoodsReceiptService
 
     private static ReceiptConditionStatus DeriveCondition(
         IReadOnlyList<QuantityException> exceptions,
-        IReadOnlyList<MaterialReceiptLine> lines)
+        IReadOnlyList<MaterialReceiptLineBehavior> lines)
     {
         if (exceptions.Any(e => e.Kind == QuantityExceptionKind.DamagedOrRejected) ||
             lines.Any(l => l.RejectedQty > 0 || l.DamagedQty > 0))

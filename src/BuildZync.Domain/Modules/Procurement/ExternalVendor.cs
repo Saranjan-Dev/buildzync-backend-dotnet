@@ -1,15 +1,28 @@
 namespace BuildZync.Domain.Modules.Procurement;
 
-/// <summary>
-/// Contractor private supplier directory row (DB v3.2 T30).
-/// External record only — no BuildZync login / no supplier portal user id.
-/// </summary>
-public sealed record ExternalVendor(
-    Guid Id,
-    Guid OrganisationId,
-    string VendorName,
-    string ContactPerson,
-    string Phone,
-    string Category,
-    bool IsActive,
-    string? Email = null);
+public class ExternalVendor
+{
+    public required string Id { get; set; }
+
+    public required string OrgId { get; set; }
+
+    public required string VendorName { get; set; }
+
+    public required string ContactPerson { get; set; }
+
+    public required string Phone { get; set; }
+
+    public string? Email { get; set; }
+
+    public required string Address { get; set; }
+
+    public string? TaxRegNo { get; set; }
+
+    public required string Category { get; set; }
+
+    public decimal Rating { get; set; } = 4.50m;
+
+    public bool IsActive { get; set; } = true;
+
+    public DateTimeOffset CreatedAt { get; set; }
+}

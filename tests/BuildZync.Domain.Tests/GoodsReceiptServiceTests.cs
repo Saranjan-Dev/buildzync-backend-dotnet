@@ -153,14 +153,14 @@ public class GoodsReceiptServiceTests
     private static ActorContext Pm() =>
         new(PmId, ActorRole.ContractorPm, OrgId, [ProjectId], false);
 
-    private static ExternalPurchaseOrder Po() =>
+    private static ExternalPurchaseOrderBehavior Po() =>
         new(PoId, ProjectId, OrgId, Guid.NewGuid(), "PO-1", Guid.NewGuid(),
             1000, PurchaseOrderStatus.IssuedExternal, new DateOnly(2026, 11, 20), PmId, Now);
 
-    private static PurchaseOrderLine PoLine(decimal ordered) =>
+    private static PurchaseOrderLineBehavior PoLine(decimal ordered) =>
         new(LineId, PoId, "CEM-50", "OPC Cement 50kg", "Bags", ordered);
 
-    private static MaterialReceiptLine Line(
+    private static MaterialReceiptLineBehavior Line(
         decimal arrived, decimal accepted, decimal rejected, decimal damaged) =>
         new(Guid.NewGuid(), LineId, arrived, accepted, rejected, damaged);
 }
