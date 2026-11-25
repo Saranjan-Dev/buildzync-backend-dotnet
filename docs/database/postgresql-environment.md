@@ -2,6 +2,53 @@
 
 This guide describes the local BuildZync backend database prerequisites and safe M0-02 checks. It does not authorize changing an existing database. M0-02 acceptance requires fresh authenticated database connectivity, extension checks, reproducible setup and evidence that credentials are not exposed.
 
+## M0-04 migration acceptance boundary
+
+M0-04 uses a **different**, exact-name, newly authorized test database: `buildzync_m004_migration_acceptance_20261125_4d9c6a` on `127.0.0.1:5432`. It must not reuse or modify `buildzync_m002_pgvector_sandbox` or another developer database. On 2026-11-25, authenticated read-only preflight confirmed PostgreSQL 19.0, CREATE DATABASE privilege and that the exact target did not exist. Under the user's conditional authorization, the new database was created from `template0` with UTF8; zero user tables and absent EF history were confirmed before migration. Never place a password in a command line or source file.
+
+The opt-in `tests/BuildZync.IntegrationTests/M004MigrationAcceptanceTests.cs` requires `BUILDZYNC_M004_APPROVED_DATABASE` equal to the exact name above and `BUILDZYNC_M004_MIGRATION_CONNECTION_STRING` configured through an approved secure mechanism. Normal test runs skip its two opt-in cases. The fresh case passed once: 17 migrations from zero, 17 exact history rows, 98 application tables, representative PostgreSQL constraints, and no-op repeat. The separate read-only case passed with complete mapped table/column/nullability parity against PostgreSQL catalogs. An independent EF update applied no migrations; a before/after catalog fingerprint remained unchanged. The test does not create, reset or drop a database, and the migrated target is retained for review rather than rerun as fresh. The complete M0-04 procedure and evidence are recorded in `buildzync-second-brain/08_team_coordination/milestones/M0-04_PostgreSQL_EF_Core_Migration_End_to_End_Implementation_and_Acceptance.md` on its isolated documentation branch.
+
+### Fresh-target guard and partial migration recovery
+
+Before its first migration write, the opt-in fresh test checks PostgreSQL catalogs, not only `information_schema.tables`. The permitted baseline is the built-in catalogs, `information_schema`, the empty `public` schema and the optional built-in `plpgsql` extension. It rejects extra non-temporary schemas, enabled extensions other than `plpgsql`, public relations (tables, partitioned tables, views, materialized views, foreign tables and sequences), functions/procedures, user types/domains, operators, collations, conversions, operator classes/families, text-search objects, large objects, publications, replication origins, subscriptions, foreign-data wrappers/servers, and therefore any `public.__EFMigrationsHistory` table. It reports object category and identity, does not clean anything, and refuses to call the migration delegate. The catalog classifier has 34 database-free regression cases; it was not run against the retained database during this fix.
+
+EF Core migrations may commit separately. If an update fails, the test reads migration history only to report what can be established and emits `PARTIALLY_APPLIED - MANUAL REVIEW REQUIRED` when one or more migration IDs are confirmed, `MIGRATION_FAILED - MANUAL REVIEW REQUIRED` when history was read and is empty, or `MIGRATION_STATE_UNKNOWN - MANUAL REVIEW REQUIRED` when history cannot be read. It records the exact database identity, last confirmed migration (or that it could not be determined) and exception type only; it does not log exception text or connection details. Stop immediately. Do not retry, edit `__EFMigrationsHistory`, drop/reset/clean the target, or regard it as fresh. An authorized operator may use read-only `SELECT "MigrationId", "ProductVersion" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId"` and PostgreSQL catalog inspection to preserve evidence. Request review and a separately authorized, nonexisting isolated target for another rehearsal; never silently reuse a partially or fully migrated database. Failures during post-migration assertions likewise leave a used target that is not fresh.
+
+## Supported stack
+
+- PostgreSQL 16 or newer. The current Windows 11 workstation uses PostgreSQL 19.0 on local port 5432. Binary versions are CODEX_VERIFIED; the authenticated server version is USER_VERIFIED through pgAdmin as reported on 24 November 2026.
+- .NET 10. The repository `global.json` requests SDK 10.0.401 and allows the latest feature-band patch; verify the effective SDK with `dotnet --version` from this repository.
+- EF Core Design 10.0.3 and `Npgsql.EntityFrameworkCore.PostgreSQL` 10.0.3 are referenced by the current backend project. Do not add pgvector EF integration just to verify the server extension.
+- pgvector is optional for the current EF model. Use a stable upstream release built for the exact PostgreSQL major version. The audited upstream release was 0.8.7; do not copy extension binaries between PostgreSQL major versions.
+
+## Verify the local PostgreSQL installation
+
+Use explicit paths when more than one PostgreSQL major version is installed. These commands inspect local tools and service readiness; they do not authenticate to SQL or change a database.
+
+```powershell
+$pgRoot = 'C:\Program Files\PostgreSQL\19'
+& "$pgRoot\bin\postgres.exe" --version
+& "$pgRoot\bin\psql.exe" --version
+& "$pgRoot\bin\pg_config.exe" --version
+& "$pgRoot\bin\pg_config.exe" --bindir
+& "$pgRoot\bin\pg_config.exe" --includedir-server
+& "$pgRoot\bin\pg_isready.exe" -h 127.0.0.1 -p 5432
+Get-Service -Name 'postgresql-x64-19' | Select-Object Name, Status, StartType
+```
+
+`pg_isready` proves only that a server accepts connection attempts. It does not prove successful authentication, the server version, or database identity. Obtain those from an authenticated SQL session to the approved sandbox.
+
+For a native Windows pgvector build, verify that the matching PostgreSQL server headers (including `include\server\postgres.h`), x64 Visual Studio C++ tools, `nmake.exe`, and `cl.exe` are present. Build with the exact PostgreSQL installation selected. `nmake install` writes into PostgreSQL installation directories and therefore needs administrator authorization. Docker is optional and is not a prerequisite for the native Windows environment.
+
+## Secrets and connection configuration
+
+- The API reads `ConnectionStrings:BuildZyncDb`. Keep the value in .NET User Secrets or a protected environment/secret manager; never add it to either committed `appsettings` file.
+- The diagnostic uses only the password named by `BUILDZYNC_SANDBOX_PASSWORD`, plus explicit `-UserName`, host and port. Set the variable in a protected local shell/session. Never pass the password on the command line or print the environment variable.
+- Do not use `PGHOST`, `PGHOSTADDR`, `PGDATABASE`, `PGUSER`, `PGSERVICE`, `PGSERVICEFILE` or `PGOPTIONS` while running the diagnostic; it rejects these defaults to prevent redirecting a connection.
+- `.env`, User Secrets files and local secret overrides must remain untracked. Confirm with `git status` and a secret scanner before handoff.
+
+For API local development, configure the `BuildZyncDb` user-secret key on the API project or set `ConnectionStrings__BuildZyncDb` in the process environment. Supply a local disposable database connection only. Confirm that the secret targets the intended sandbox before starting the API.
+
 ## Supported stack
 
 - PostgreSQL 16 or newer. The current Windows 11 workstation uses PostgreSQL 19.0 on local port 5432. Binary versions are CODEX_VERIFIED; the authenticated server version is USER_VERIFIED through pgAdmin as reported on 24 November 2026.
