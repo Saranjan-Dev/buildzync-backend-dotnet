@@ -36,6 +36,20 @@ public static class ActiveProjectPaymentProofEndpoints
             .WithTags("ActiveProject")
             .WithSummary("PM attests received funds against a PendingPm remittance proof.");
 
+        app.MapPost(
+                "/v1/contractor/projects/{projectId:guid}/claims/{claimId:guid}/dispute-remittance",
+                DisputeRemittance)
+            .WithName("DisputeClaimRemittance")
+            .WithTags("ActiveProject")
+            .WithSummary("PM disputes a PendingPm remittance proof (notes required; proof ≠ receipt).");
+
+        app.MapPost(
+                "/v1/contractor/projects/{projectId:guid}/claims/{claimId:guid}/reconcile",
+                ReconcileClaim)
+            .WithName("ReconcileClaimPayments")
+            .WithTags("ActiveProject")
+            .WithSummary("PM reconciles claim after verified receipts+allocations cover total (proof alone never reconciles).");
+
         return app;
     }
 
@@ -173,9 +187,102 @@ public static class ActiveProjectPaymentProofEndpoints
             return FinFailure(attested.Error!);
 
         var result = attested.Value!;
+        proofs.Save(result.Record, result.Event, result.Allocation);
+        claims.Save(result.Claim);
+        return Results.Ok(projection.Project(result.Record));
+    }
+
+    private static async Task<IResult> DisputeRemittance(
+        Guid projectId,
+        Guid claimId,
+        DisputeRemittanceRequest? request,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        PaymentProofProjectionPolicy projection,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = await ResolveAssigned(httpContext, actorFactory, services, projectId, cancellationToken);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (gate.Actor!.Role != ActorRole.ContractorPm)
+            return Forbidden("Only the Contractor PM may dispute remittance proofs.");
+
+        if (request is null || request.PaymentRecordId == Guid.Empty)
+            return BadRequest("paymentRecordId and disputeNotes are required.");
+
+        var claims = services.GetService<IClaimWorkspace>();
+        var proofs = services.GetService<IPaymentProofWorkspace>();
+        if (claims is null || proofs is null)
+            return Unavailable();
+
+        var claim = await claims.GetAsync(projectId, claimId, gate.Actor, cancellationToken);
+        if (claim is null)
+            return Results.NotFound();
+
+        var proof = await proofs.GetAsync(projectId, request.PaymentRecordId, gate.Actor, cancellationToken);
+        if (proof is null || proof.ClaimId != claimId)
+            return Results.NotFound();
+
+        var disputed = PaymentProofService.DisputeProof(
+            gate.Actor,
+            claim,
+            proof,
+            request.DisputeNotes,
+            DateTimeOffset.UtcNow);
+
+        if (!disputed.IsSuccess)
+            return FinFailure(disputed.Error!);
+
+        var result = disputed.Value!;
         proofs.Save(result.Record, result.Event);
         claims.Save(result.Claim);
         return Results.Ok(projection.Project(result.Record));
+    }
+
+    private static async Task<IResult> ReconcileClaim(
+        Guid projectId,
+        Guid claimId,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        OwnerClaimProjectionPolicy claimProjection,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = await ResolveAssigned(httpContext, actorFactory, services, projectId, cancellationToken);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (gate.Actor!.Role != ActorRole.ContractorPm)
+            return Forbidden("Only the Contractor PM may reconcile claims.");
+
+        var claims = services.GetService<IClaimWorkspace>();
+        var proofs = services.GetService<IPaymentProofWorkspace>();
+        if (claims is null || proofs is null)
+            return Unavailable();
+
+        var claim = await claims.GetAsync(projectId, claimId, gate.Actor, cancellationToken);
+        if (claim is null)
+            return Results.NotFound();
+
+        var proofRows = await proofs.ListForClaimAsync(projectId, claimId, gate.Actor, cancellationToken);
+        var allocations = await proofs.ListAllocationsForClaimAsync(claimId, cancellationToken);
+
+        var reconciled = PaymentProofService.ReconcileClaim(
+            gate.Actor,
+            claim,
+            proofRows,
+            allocations,
+            DateTimeOffset.UtcNow);
+
+        if (!reconciled.IsSuccess)
+            return FinFailure(reconciled.Error!);
+
+        var result = reconciled.Value!;
+        proofs.SaveReconcile(result.Claim, result.Event, result.Records);
+        claims.Save(result.Claim);
+        return Results.Ok(claimProjection.ToSummary(result.Claim));
     }
 
     private static async Task<(ActorContext? Actor, IResult? Error)> ResolveAssigned(
@@ -207,6 +314,7 @@ public static class ActiveProjectPaymentProofEndpoints
             FinanceErrorCode.InvalidState => StatusCodes.Status409Conflict,
             FinanceErrorCode.DuplicatePaymentRef => StatusCodes.Status409Conflict,
             FinanceErrorCode.OverClaimAllocation => StatusCodes.Status409Conflict,
+            FinanceErrorCode.TotalsMismatch => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest
         };
 

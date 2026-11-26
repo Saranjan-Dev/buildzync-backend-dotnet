@@ -19,6 +19,13 @@ public static class ActiveProjectDocumentEndpoints
             .WithTags("ActiveProject")
             .WithSummary("List project documents; Owner sees published only; ObjectKey never exposed.");
 
+        app.MapGet(
+                "/v1/projects/{projectId:guid}/documents/{documentId:guid}",
+                GetDocument)
+            .WithName("GetProjectDocument")
+            .WithTags("ActiveProject")
+            .WithSummary("Get one document; Owner sees published only; ObjectKey never exposed.");
+
         app.MapPost("/v1/contractor/projects/{projectId:guid}/documents", RegisterDocument)
             .WithName("RegisterProjectDocument")
             .WithTags("ActiveProject")
@@ -37,6 +44,13 @@ public static class ActiveProjectDocumentEndpoints
             .WithName("AcknowledgeProjectDocument")
             .WithTags("ActiveProject")
             .WithSummary("Owner acknowledges a published document that requires acknowledgement.");
+
+        app.MapPost(
+                "/v1/contractor/projects/{projectId:guid}/documents/{documentId:guid}/withdraw",
+                WithdrawDocument)
+            .WithName("WithdrawProjectDocument")
+            .WithTags("ActiveProject")
+            .WithSummary("PM withdraws a Published revision (payload stays; Owner projection drops).");
 
         return app;
     }
@@ -87,6 +101,58 @@ public static class ActiveProjectDocumentEndpoints
             i.Document.AcknowledgedByOwnerAt)).ToList();
 
         return Results.Ok(summaries);
+    }
+
+    private static async Task<IResult> GetDocument(
+        Guid projectId,
+        Guid documentId,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        OwnerPublishedDocumentProjectionPolicy ownerPolicy,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+            httpContext, actorFactory, services);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        var snapshot = await gate.Client!.GetSnapshotAsync(projectId, gate.Actor!, cancellationToken);
+        if (snapshot is null)
+            return Results.NotFound();
+
+        var workspace = services.GetService<IDocumentWorkspace>();
+        if (workspace is null)
+            return Unavailable();
+
+        var got = await workspace.GetAsync(projectId, documentId, gate.Actor!, cancellationToken);
+        if (got is null)
+            return Results.NotFound();
+
+        var (document, revisions) = got.Value;
+        var current = revisions
+            .FirstOrDefault(r =>
+                string.Equals(r.RevisionCode, document.CurrentRevisionLabel, StringComparison.OrdinalIgnoreCase))
+            ?? revisions.OrderByDescending(r => r.CreatedAt).FirstOrDefault();
+
+        if (gate.Actor!.Role == ActorRole.ProjectOwner)
+        {
+            if (current is null)
+                return Results.NotFound();
+            var ownerDto = ownerPolicy.Project(gate.Actor, document, current);
+            return ownerDto is null ? Results.NotFound() : Results.Ok(ownerDto);
+        }
+
+        return Results.Ok(new DocumentSummaryDto(
+            document.Id,
+            document.ProjectId,
+            document.Title,
+            document.DocCode,
+            document.Category.ToString(),
+            document.CurrentRevisionLabel,
+            document.OwnerPublicationStatus.ToString(),
+            document.RequiresOwnerAcknowledgement,
+            document.AcknowledgedByOwnerAt));
     }
 
     private static async Task<IResult> RegisterDocument(
@@ -264,6 +330,55 @@ public static class ActiveProjectDocumentEndpoints
             .ToList();
         workspace.Save(ack.Value!.Document, nextRevisions);
         return Results.Ok(ToReceipt(ack.Value.Document, ack.Value.Revision));
+    }
+
+    private static async Task<IResult> WithdrawDocument(
+        Guid projectId,
+        Guid documentId,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+            httpContext, actorFactory, services);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (gate.Actor!.Role != ActorRole.ContractorPm)
+            return Forbidden("Only the Contractor PM may withdraw published documents.");
+
+        var snapshot = await gate.Client!.GetSnapshotAsync(projectId, gate.Actor, cancellationToken);
+        if (snapshot is null)
+            return Results.NotFound();
+
+        var workspace = services.GetService<IDocumentWorkspace>();
+        if (workspace is null)
+            return Unavailable();
+
+        var got = await workspace.GetAsync(projectId, documentId, gate.Actor, cancellationToken);
+        if (got is null)
+            return Results.NotFound();
+
+        var (document, revisions) = got.Value;
+        var publishedRevision = revisions.FirstOrDefault(r =>
+            r.PublicationState == DocumentPublicationState.Published &&
+            string.Equals(r.RevisionCode, document.CurrentRevisionLabel, StringComparison.OrdinalIgnoreCase))
+            ?? revisions.FirstOrDefault(r => r.PublicationState == DocumentPublicationState.Published);
+
+        if (publishedRevision is null)
+            return Results.NotFound();
+
+        var withdrawn = DocumentService.Withdraw(
+            gate.Actor, document, publishedRevision, DateTimeOffset.UtcNow);
+        if (!withdrawn.IsSuccess)
+            return DocumentFailure(withdrawn.Error!);
+
+        var nextRevisions = revisions
+            .Select(r => r.Id == withdrawn.Value!.Revision.Id ? withdrawn.Value.Revision : r)
+            .ToList();
+        workspace.Save(withdrawn.Value!.Document, nextRevisions);
+        return Results.Ok(ToReceipt(withdrawn.Value.Document, withdrawn.Value.Revision));
     }
 
     private static DocumentMutationReceiptDto ToReceipt(

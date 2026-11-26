@@ -19,6 +19,13 @@ public static class ActiveProjectWorkforceEndpoints
             .WithTags("ActiveProject")
             .WithSummary("List organisation workforce members (records only — no login).");
 
+        app.MapGet(
+                "/v1/contractor/workforce/{memberId:guid}",
+                GetWorkforceMember)
+            .WithName("GetContractorWorkforceMember")
+            .WithTags("ActiveProject")
+            .WithSummary("Get one workforce member (no wage leak on this projection).");
+
         app.MapPost("/v1/contractor/workforce", RegisterWorkforce)
             .WithName("RegisterContractorWorkforce")
             .WithTags("ActiveProject")
@@ -103,6 +110,36 @@ public static class ActiveProjectWorkforceEndpoints
         var payload = members.Select(m => new WorkforceMemberDto(
             m.Id, m.OrganisationId, m.FullName, m.TradeType, m.IsActive)).ToList();
         return Results.Ok(payload);
+    }
+
+    private static async Task<IResult> GetWorkforceMember(
+        Guid memberId,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var actorGate = SyntheticActorEndpointGate.ResolveActor(httpContext, actorFactory);
+        if (actorGate.Error is not null)
+            return actorGate.Error;
+
+        if (actorGate.Actor!.Role != ActorRole.ContractorPm)
+            return Forbidden("Only the Contractor PM may load organisation workforce.");
+
+        if (actorGate.Actor.OrganisationId is not Guid orgId)
+            return Forbidden("PM organisation scope is required.");
+
+        var workspace = services.GetService<IAttendanceWorkspace>();
+        if (workspace is null)
+            return Unavailable();
+
+        var member = await workspace.GetWorkforceMemberAsync(memberId, cancellationToken);
+        if (member is null || member.OrganisationId != orgId)
+            return Results.NotFound();
+
+        // Wage/rate never appear on this member projection.
+        return Results.Ok(new WorkforceMemberDto(
+            member.Id, member.OrganisationId, member.FullName, member.TradeType, member.IsActive));
     }
 
     private static async Task<IResult> RegisterWorkforce(
