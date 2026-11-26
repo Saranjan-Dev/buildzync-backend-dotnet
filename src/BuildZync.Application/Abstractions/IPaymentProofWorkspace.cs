@@ -18,5 +18,17 @@ public interface IPaymentProofWorkspace
         ActorContext actor,
         CancellationToken cancellationToken = default);
 
-    void Save(ExternalPaymentRecord record, ExternalPaymentEvent paymentEvent);
+    Task<IReadOnlyList<PaymentAllocation>> ListAllocationsForClaimAsync(
+        Guid claimId,
+        CancellationToken cancellationToken = default);
+
+    void Save(
+        ExternalPaymentRecord record,
+        ExternalPaymentEvent paymentEvent,
+        PaymentAllocation? allocation = null);
+
+    void SaveReconcile(
+        MilestoneClaim claim,
+        ExternalPaymentEvent reconcileEvent,
+        IReadOnlyList<ExternalPaymentRecord> stampedProofs);
 }

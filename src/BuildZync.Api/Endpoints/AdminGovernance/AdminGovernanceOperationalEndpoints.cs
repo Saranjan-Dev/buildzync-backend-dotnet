@@ -65,10 +65,27 @@ public static class AdminGovernanceOperationalEndpoints
             .WithTags("AdminGovernance")
             .WithSummary("List platform announcements (metadata summaries).");
 
+        app.MapGet(
+                "/v1/admin/announcements/{announcementId:guid}",
+                GetAnnouncement)
+            .WithName("GetAdminAnnouncement")
+            .WithTags("AdminGovernance")
+            .WithSummary("Get one announcement metadata summary (no delivery body leak).");
+
         app.MapPost("/v1/admin/announcements", CreateAnnouncement)
             .WithName("CreateAdminAnnouncement")
             .WithTags("AdminGovernance")
             .WithSummary("Create a platform announcement draft.");
+
+        app.MapPost("/v1/admin/announcements/{announcementId:guid}/configure", ConfigureAnnouncement)
+            .WithName("ConfigureAdminAnnouncement")
+            .WithTags("AdminGovernance")
+            .WithSummary("Configure draft/validated announcement payload before publish.");
+
+        app.MapPost("/v1/admin/announcements/{announcementId:guid}/validate", ValidateAnnouncement)
+            .WithName("ValidateAdminAnnouncement")
+            .WithTags("AdminGovernance")
+            .WithSummary("Validate a draft announcement payload prior to publish.");
 
         app.MapPost("/v1/admin/announcements/{announcementId:guid}/publish", PublishAnnouncement)
             .WithName("PublishAdminAnnouncement")
@@ -103,6 +120,18 @@ public static class AdminGovernanceOperationalEndpoints
             .WithName("UpsertAdminSetting")
             .WithTags("AdminGovernance")
             .WithSummary("Create or update an Admin operational setting (exact row version on update).");
+
+        app.MapPost("/v1/admin/settings/{settingKey}/deactivate", DeactivateSetting)
+            .WithName("DeactivateAdminSetting")
+            .WithTags("AdminGovernance")
+            .WithSummary("Deactivate an Admin operational setting (exact row version).");
+
+        app.MapPost(
+                "/v1/admin/announcements/{announcementId:guid}/delivery-aggregate",
+                MarkAnnouncementDeliveryAggregate)
+            .WithName("MarkAdminAnnouncementDeliveryAggregate")
+            .WithTags("AdminGovernance")
+            .WithSummary("Recompute announcement delivery aggregate status from attempt rows.");
 
         app.MapGet("/v1/admin/audit", ListAudit)
             .WithName("ListAdminAudit")
@@ -387,6 +416,25 @@ public static class AdminGovernanceOperationalEndpoints
         return Results.Ok(payload);
     }
 
+    private static async Task<IResult> GetAnnouncement(
+        Guid announcementId,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        AdminAnnouncementProjectionPolicy announcementPolicy,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = AdminGovernanceHttp.ResolveAdminWorkspace(httpContext, actorFactory, services);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        var announcement = await gate.Workspace!.GetAnnouncementAsync(announcementId, cancellationToken);
+        if (announcement is null)
+            return Results.NotFound();
+
+        return Results.Ok(announcementPolicy.ProjectSummary(gate.Actor!, announcement));
+    }
+
     private static async Task<IResult> CreateAnnouncement(
         AdminAnnouncementCreateRequest? request,
         HttpContext httpContext,
@@ -422,6 +470,78 @@ public static class AdminGovernanceOperationalEndpoints
         gate.Workspace!.SaveAnnouncement(created.Value!);
         await Task.CompletedTask;
         return Results.Ok(announcementPolicy.ProjectSummary(gate.Actor!, created.Value!));
+    }
+
+    private static async Task<IResult> ConfigureAnnouncement(
+        Guid announcementId,
+        AdminAnnouncementConfigureRequest? request,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        AdminAnnouncementProjectionPolicy announcementPolicy,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = AdminGovernanceHttp.ResolveAdminWorkspace(
+            httpContext, actorFactory, services, requireWrite: true);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        var announcement = await gate.Workspace!.GetAnnouncementAsync(announcementId, cancellationToken);
+        if (announcement is null)
+            return Results.NotFound();
+
+        AnnouncementAudienceScope? audience = null;
+        if (!string.IsNullOrWhiteSpace(request?.Audience))
+        {
+            if (!Enum.TryParse<AnnouncementAudienceScope>(request.Audience, ignoreCase: true, out var parsed))
+                return AdminGovernanceHttp.BadRequest($"Unknown audience '{request.Audience}'.");
+            audience = parsed;
+        }
+
+        var configured = AdminAnnouncementService.ConfigureDraft(
+            gate.Actor!,
+            announcement,
+            request?.Title,
+            request?.Body,
+            audience,
+            DateTimeOffset.UtcNow);
+
+        if (!configured.IsSuccess)
+            return AdminGovernanceHttp.DomainFailure(configured.Error!);
+
+        gate.Workspace.SaveAnnouncement(configured.Value!.Announcement);
+        gate.Workspace.AppendAudit(configured.Value.Audit);
+        return Results.Ok(announcementPolicy.ProjectSummary(gate.Actor!, configured.Value.Announcement));
+    }
+
+    private static async Task<IResult> ValidateAnnouncement(
+        Guid announcementId,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        AdminAnnouncementProjectionPolicy announcementPolicy,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = AdminGovernanceHttp.ResolveAdminWorkspace(
+            httpContext, actorFactory, services, requireWrite: true);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        var announcement = await gate.Workspace!.GetAnnouncementAsync(announcementId, cancellationToken);
+        if (announcement is null)
+            return Results.NotFound();
+
+        var validated = AdminAnnouncementService.Validate(
+            gate.Actor!,
+            announcement,
+            DateTimeOffset.UtcNow);
+
+        if (!validated.IsSuccess)
+            return AdminGovernanceHttp.DomainFailure(validated.Error!);
+
+        gate.Workspace.SaveAnnouncement(validated.Value!.Announcement);
+        gate.Workspace.AppendAudit(validated.Value.Audit);
+        return Results.Ok(announcementPolicy.ProjectSummary(gate.Actor!, validated.Value.Announcement));
     }
 
     private static async Task<IResult> PublishAnnouncement(
@@ -645,6 +765,71 @@ public static class AdminGovernanceOperationalEndpoints
         gate.Workspace.SaveSetting(edited.Value!.Setting);
         gate.Workspace.AppendAudit(edited.Value.AuditEvent);
         return Results.Ok(settingsPolicy.Project(gate.Actor!, edited.Value.Setting));
+    }
+
+    private static async Task<IResult> DeactivateSetting(
+        string settingKey,
+        AdminSettingDeactivateRequest? request,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        AdminSettingsProjectionPolicy settingsPolicy,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = AdminGovernanceHttp.ResolveAdminWorkspace(
+            httpContext, actorFactory, services, requireWrite: true);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (request is null)
+            return AdminGovernanceHttp.BadRequest("expectedRowVersion is required.");
+
+        var existing = await gate.Workspace!.GetSettingByKeyAsync(settingKey, cancellationToken);
+        if (existing is null)
+            return Results.NotFound();
+
+        var deactivated = AdminSettingsService.Deactivate(
+            gate.Actor!,
+            existing,
+            request.ExpectedRowVersion,
+            DateTimeOffset.UtcNow);
+
+        if (!deactivated.IsSuccess)
+            return AdminGovernanceHttp.DomainFailure(deactivated.Error!);
+
+        gate.Workspace.SaveSetting(deactivated.Value!.Setting);
+        gate.Workspace.AppendAudit(deactivated.Value.AuditEvent);
+        return Results.Ok(settingsPolicy.Project(gate.Actor!, deactivated.Value.Setting));
+    }
+
+    private static async Task<IResult> MarkAnnouncementDeliveryAggregate(
+        Guid announcementId,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        AdminAnnouncementProjectionPolicy announcementPolicy,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = AdminGovernanceHttp.ResolveAdminWorkspace(
+            httpContext, actorFactory, services, requireWrite: true);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        var announcement = await gate.Workspace!.GetAnnouncementAsync(announcementId, cancellationToken);
+        if (announcement is null)
+            return Results.NotFound();
+
+        var attempts = await gate.Workspace.ListDeliveryAttemptsAsync(announcementId, cancellationToken);
+        var aggregated = AdminAnnouncementService.MarkDeliveryAggregate(
+            gate.Actor!,
+            announcement,
+            attempts);
+
+        if (!aggregated.IsSuccess)
+            return AdminGovernanceHttp.DomainFailure(aggregated.Error!);
+
+        gate.Workspace.SaveAnnouncement(aggregated.Value!);
+        return Results.Ok(announcementPolicy.ProjectSummary(gate.Actor!, aggregated.Value!));
     }
 
     private static async Task<IResult> ListAudit(
