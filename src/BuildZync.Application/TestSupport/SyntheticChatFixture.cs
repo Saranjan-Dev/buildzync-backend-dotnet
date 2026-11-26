@@ -15,6 +15,9 @@ public static class SyntheticChatFixture
     public static readonly Guid SeedMessageId =
         Guid.Parse("c0333333-3333-4333-8333-333333333333");
 
+    public static readonly Guid SeedOutboxEntryId =
+        Guid.Parse("c0444444-4444-4444-8444-444444444444");
+
     public static ProjectChatThread OwnerPmThread { get; } =
         new(
             OwnerPmThreadId,
@@ -60,5 +63,23 @@ public static class SyntheticChatFixture
             SequenceNo: 1,
             RevisionNo: 1,
             DateTimeOffset.Parse("2026-11-20T09:00:00Z"))
+    ];
+
+    public static IReadOnlyList<NotificationOutboxEntry> SeedOutbox { get; } =
+    [
+        new(
+            SeedOutboxEntryId,
+            SyntheticFixtureIds.ProjectId,
+            OwnerPmThreadId,
+            SeedMessageId,
+            SyntheticFixtureIds.OwnerUserId,
+            NotificationChannel.InApp,
+            IdempotencyKey: $"{SeedMessageId:N}:{SyntheticFixtureIds.OwnerUserId:N}:{NotificationChannel.InApp}",
+            NotificationOutboxStatus.Queued,
+            AttemptNo: 0,
+            LastErrorCode: null,
+            QueuedAt: DateTimeOffset.Parse("2026-11-20T09:00:01Z"),
+            LastAttemptedAt: null,
+            NextRetryAt: null)
     ];
 }

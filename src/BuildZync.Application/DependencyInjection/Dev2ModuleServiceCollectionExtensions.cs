@@ -71,6 +71,7 @@ public static class Dev2ModuleServiceCollectionExtensions
             services.RemoveAll<IMilestoneExecutionWorkspace>();
             services.RemoveAll<IAdminGovernanceWorkspace>();
             services.RemoveAll<IStaffingWorkspace>();
+            services.RemoveAll<IForecastWorkspace>();
             // Factory delegates — avoid DI selecting the IEnumerable<T> constructor overload
             // with an empty sequence (would register a client with zero projects).
             services.AddSingleton<IActiveProjectReadClient>(_ => new FakeActiveProjectReadClient());
@@ -92,6 +93,7 @@ public static class Dev2ModuleServiceCollectionExtensions
             services.AddSingleton<IMilestoneExecutionWorkspace>(_ => new InMemoryMilestoneExecutionWorkspace());
             services.AddSingleton<IAdminGovernanceWorkspace>(_ => new InMemoryAdminGovernanceWorkspace());
             services.AddSingleton<IStaffingWorkspace>(_ => new InMemoryStaffingWorkspace());
+            services.AddSingleton<IForecastWorkspace>(_ => new InMemoryForecastWorkspace());
         }
 
         return services;

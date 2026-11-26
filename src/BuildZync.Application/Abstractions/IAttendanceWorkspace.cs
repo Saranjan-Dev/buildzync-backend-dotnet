@@ -29,4 +29,18 @@ public interface IAttendanceWorkspace
         CancellationToken cancellationToken = default);
 
     void SaveLabourRate(PrivateLabourRate rate);
+
+    Task<IReadOnlyList<WorkforceDailyAllocation>> ListAllocationsAsync(
+        Guid projectId,
+        DateOnly? date,
+        CancellationToken cancellationToken = default);
+
+    void SaveAllocation(WorkforceDailyAllocation allocation);
+
+    Task<IReadOnlyList<MachineryRental>> ListMachineryAsync(
+        Guid projectId,
+        Guid organisationId,
+        CancellationToken cancellationToken = default);
+
+    void SaveMachinery(MachineryRental rental);
 }

@@ -11,6 +11,9 @@ public static class SyntheticHandoverFixture
     public static readonly Guid SubmittedHandoverId =
         Guid.Parse("b0222222-2222-4222-8222-222222222222");
 
+    public static readonly Guid AcceptedHandoverId =
+        Guid.Parse("b0555555-5555-4555-8555-555555555555");
+
     public static readonly Guid CompletionAssetId =
         Guid.Parse("b0333333-3333-4333-8333-333333333333");
 
@@ -62,6 +65,35 @@ public static class SyntheticHandoverFixture
                 .Select(code => new HandoverChecklistItem(
                     Guid.NewGuid(), code, code, IsRequired: true, IsCompleted: true,
                     CompletedAt: DateTimeOffset.Parse("2026-11-22T12:00:00Z")))
+                .ToList(),
+            PrivateDocuments:
+            [
+                new(CompletionAssetId, "CompletionCertificate", "org/proj/handover/completion.pdf",
+                    "application/pdf", 12_000),
+                new(WarrantyAssetId, "WarrantyPack", "org/proj/handover/warranty.pdf",
+                    "application/pdf", 9_000)
+            ]),
+        new(
+            AcceptedHandoverId,
+            SyntheticFixtureIds.ProjectId,
+            HandoverStatus.AcceptedCompleted,
+            PackageVersion: 2,
+            SyntheticFixtureIds.ContractorPmUserId,
+            CompletionAssetId,
+            WarrantyAssetId,
+            KeysHandedOverDate: new DateOnly(2026, 11, 23),
+            FinalPaymentCleared: true,
+            ReturnReason: null,
+            SubmittedAt: DateTimeOffset.Parse("2026-11-23T10:00:00Z"),
+            AcceptedByOwnerAt: DateTimeOffset.Parse("2026-11-23T15:00:00Z"),
+            AcknowledgedByOwnerUserId: SyntheticFixtureIds.OwnerUserId,
+            IsFinalLocked: false,
+            RowVersion: 8,
+            DateTimeOffset.Parse("2026-11-21T12:00:00Z"),
+            Checklist: HandoverService.DefaultChecklistCodes
+                .Select(code => new HandoverChecklistItem(
+                    Guid.NewGuid(), code, code, IsRequired: true, IsCompleted: true,
+                    CompletedAt: DateTimeOffset.Parse("2026-11-23T09:00:00Z")))
                 .ToList(),
             PrivateDocuments:
             [

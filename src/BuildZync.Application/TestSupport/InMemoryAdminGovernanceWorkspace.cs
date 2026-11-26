@@ -84,6 +84,21 @@ public sealed class InMemoryAdminGovernanceWorkspace : IAdminGovernanceWorkspace
         return Task.FromResult(list);
     }
 
+    public Task<PlatformOrganisationAccount?> GetOrganisationAsync(
+        Guid organisationId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _organisations.TryGetValue(organisationId, out var org);
+        return Task.FromResult(org);
+    }
+
+    public void SaveOrganisation(PlatformOrganisationAccount organisation)
+    {
+        ArgumentNullException.ThrowIfNull(organisation);
+        _organisations[organisation.OrganisationId] = organisation;
+    }
+
     public Task<IReadOnlyList<AdminProjectRegistryRecord>> ListProjectsAsync(
         CancellationToken cancellationToken = default)
     {

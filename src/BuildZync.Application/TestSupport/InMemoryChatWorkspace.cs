@@ -11,7 +11,7 @@ public sealed class InMemoryChatWorkspace : IChatWorkspace
     private readonly ConcurrentDictionary<Guid, ProjectChatThread> _threads;
     private readonly ConcurrentDictionary<string, ChatThreadMembership> _memberships;
     private readonly ConcurrentDictionary<Guid, ProjectChatMessage> _messages;
-    private readonly ConcurrentBag<NotificationOutboxEntry> _outbox = [];
+    private readonly ConcurrentDictionary<Guid, NotificationOutboxEntry> _outbox;
 
     public InMemoryChatWorkspace()
     {
@@ -25,6 +25,8 @@ public sealed class InMemoryChatWorkspace : IChatWorkspace
             SyntheticChatFixture.SeedMemberships.ToDictionary(MembershipKey));
         _messages = new ConcurrentDictionary<Guid, ProjectChatMessage>(
             SyntheticChatFixture.SeedMessages.ToDictionary(m => m.Id));
+        _outbox = new ConcurrentDictionary<Guid, NotificationOutboxEntry>(
+            SyntheticChatFixture.SeedOutbox.ToDictionary(e => e.Id));
     }
 
     public Task<IReadOnlyList<ProjectChatThread>> ListThreadsAsync(
@@ -106,7 +108,35 @@ public sealed class InMemoryChatWorkspace : IChatWorkspace
         ArgumentNullException.ThrowIfNull(message);
         _messages[message.Id] = message;
         foreach (var entry in outbox)
-            _outbox.Add(entry);
+            _outbox[entry.Id] = entry;
+    }
+
+    public Task<IReadOnlyList<NotificationOutboxEntry>> ListOutboxAsync(
+        Guid projectId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        IReadOnlyList<NotificationOutboxEntry> list = _outbox.Values
+            .Where(e => e.ProjectId == projectId)
+            .OrderBy(e => e.QueuedAt)
+            .ThenBy(e => e.Id)
+            .ToList();
+        return Task.FromResult(list);
+    }
+
+    public Task<NotificationOutboxEntry?> GetOutboxEntryAsync(
+        Guid entryId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _outbox.TryGetValue(entryId, out var entry);
+        return Task.FromResult(entry);
+    }
+
+    public void SaveOutboxEntry(NotificationOutboxEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        _outbox[entry.Id] = entry;
     }
 
     private static string MembershipKey(ChatThreadMembership m) =>

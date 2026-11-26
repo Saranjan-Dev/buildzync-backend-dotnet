@@ -7,7 +7,7 @@ using BuildZync.Domain.Modules.FieldOperations;
 namespace BuildZync.Api.Endpoints.ActiveProject;
 
 /// <summary>
-/// Batch-10 workforce registry + PM labour-cost ledger (private wages never Owner-projected).
+/// Batch-10/14 workforce registry, day allocation, machinery hire + PM labour-cost ledger.
 /// </summary>
 public static class ActiveProjectWorkforceEndpoints
 {
@@ -23,6 +23,48 @@ public static class ActiveProjectWorkforceEndpoints
             .WithName("RegisterContractorWorkforce")
             .WithTags("ActiveProject")
             .WithSummary("PM registers a workforce member record (no BuildZync account).");
+
+        app.MapPost(
+                "/v1/contractor/projects/{projectId:guid}/workforce-allocations",
+                AllocateWorkforce)
+            .WithName("AllocateWorkforceDay")
+            .WithTags("ActiveProject")
+            .WithSummary("Supervisor/PM allocates a workforce member to a project day (no login).");
+
+        app.MapGet(
+                "/v1/contractor/projects/{projectId:guid}/workforce-allocations",
+                ListAllocations)
+            .WithName("ListWorkforceAllocations")
+            .WithTags("ActiveProject")
+            .WithSummary("PM/Supervisor lists day allocations for a project (optional date filter).");
+
+        app.MapPost(
+                "/v1/contractor/projects/{projectId:guid}/machinery-rentals",
+                RegisterMachinery)
+            .WithName("RegisterMachineryRental")
+            .WithTags("ActiveProject")
+            .WithSummary("PM registers active-on-site plant hire for the day ledger.");
+
+        app.MapGet(
+                "/v1/contractor/projects/{projectId:guid}/machinery-rentals",
+                ListMachinery)
+            .WithName("ListMachineryRentals")
+            .WithTags("ActiveProject")
+            .WithSummary("PM lists machinery hire rows for the project (firm-private rates).");
+
+        app.MapPost(
+                "/v1/contractor/projects/{projectId:guid}/machinery-rentals/{rentalId:guid}/demobilise",
+                DemobiliseMachinery)
+            .WithName("DemobiliseMachineryRental")
+            .WithTags("ActiveProject")
+            .WithSummary("PM demobilises plant hire so same-day ledger excludes hire accrual.");
+
+        app.MapPut(
+                "/v1/contractor/workforce/{memberId:guid}/labour-rate",
+                UpsertLabourRate)
+            .WithName("UpsertWorkforceLabourRate")
+            .WithTags("ActiveProject")
+            .WithSummary("PM upserts a private daily wage (never Owner-projected).");
 
         app.MapGet(
                 "/v1/contractor/projects/{projectId:guid}/labour-cost-summary",
@@ -119,6 +161,256 @@ public static class ActiveProjectWorkforceEndpoints
             member.Id, member.OrganisationId, member.FullName, member.TradeType, member.IsActive));
     }
 
+    private static async Task<IResult> AllocateWorkforce(
+        Guid projectId,
+        WorkforceAllocateRequest? request,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+            httpContext, actorFactory, services);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (gate.Actor!.Role is not (ActorRole.ContractorPm or ActorRole.SiteSupervisor))
+            return Forbidden("Only the Contractor PM or Site Supervisor may allocate workforce.");
+
+        if (gate.Actor.OrganisationId is not Guid orgId)
+            return Forbidden("Organisation scope is required.");
+
+        if (request is null || request.WorkforceMemberId == Guid.Empty)
+            return BadRequest("workforceMemberId is required.");
+
+        if (!Enum.TryParse<ShiftType>(request.ShiftType, ignoreCase: true, out var shift))
+            return BadRequest($"Unknown shiftType '{request.ShiftType}'.");
+
+        var snapshot = await gate.Client!.GetSnapshotAsync(projectId, gate.Actor, cancellationToken);
+        if (snapshot is null)
+            return Results.NotFound();
+
+        var workspace = services.GetService<IAttendanceWorkspace>();
+        if (workspace is null)
+            return Unavailable();
+
+        var member = await workspace.GetWorkforceMemberAsync(request.WorkforceMemberId, cancellationToken);
+        if (member is null || member.OrganisationId != orgId || !member.IsActive)
+            return Results.NotFound();
+
+        var allocated = WorkforceLedgerService.Allocate(
+            projectId,
+            request.WorkforceMemberId,
+            request.DutyDate,
+            shift,
+            gate.Actor.UserId,
+            request.TaskId);
+
+        if (!allocated.IsSuccess)
+            return LedgerFailure(allocated.Error!);
+
+        workspace.SaveAllocation(allocated.Value!);
+        return Results.Ok(ToAllocationDto(allocated.Value!));
+    }
+
+    private static async Task<IResult> ListAllocations(
+        Guid projectId,
+        DateOnly? date,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+            httpContext, actorFactory, services);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (gate.Actor!.Role is not (ActorRole.ContractorPm or ActorRole.SiteSupervisor))
+            return Forbidden("Only the Contractor PM or Site Supervisor may list workforce allocations.");
+
+        var snapshot = await gate.Client!.GetSnapshotAsync(projectId, gate.Actor, cancellationToken);
+        if (snapshot is null)
+            return Results.NotFound();
+
+        var workspace = services.GetService<IAttendanceWorkspace>();
+        if (workspace is null)
+            return Unavailable();
+
+        var rows = await workspace.ListAllocationsAsync(projectId, date, cancellationToken);
+        return Results.Ok(rows.Select(ToAllocationDto).ToList());
+    }
+
+    private static async Task<IResult> RegisterMachinery(
+        Guid projectId,
+        MachineryRentalRegisterRequest? request,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+            httpContext, actorFactory, services);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (gate.Actor!.Role != ActorRole.ContractorPm)
+            return Forbidden("Only the Contractor PM may register machinery rentals.");
+
+        if (gate.Actor.OrganisationId is not Guid orgId)
+            return Forbidden("PM organisation scope is required.");
+
+        if (request is null ||
+            string.IsNullOrWhiteSpace(request.EquipmentType) ||
+            request.SupplierVendorId == Guid.Empty)
+        {
+            return BadRequest("equipmentType and supplierVendorId are required.");
+        }
+
+        if (request.DailyRateMinorUnits < 0)
+            return BadRequest("dailyRateMinorUnits cannot be negative.");
+
+        var snapshot = await gate.Client!.GetSnapshotAsync(projectId, gate.Actor, cancellationToken);
+        if (snapshot is null)
+            return Results.NotFound();
+
+        var workspace = services.GetService<IAttendanceWorkspace>();
+        if (workspace is null)
+            return Unavailable();
+
+        var rental = new MachineryRental(
+            Guid.NewGuid(),
+            projectId,
+            orgId,
+            request.EquipmentType.Trim(),
+            request.SupplierVendorId,
+            request.StartDate,
+            request.EndDate,
+            request.DailyRateMinorUnits,
+            request.OperatorIncluded,
+            MachineryRentalStatus.ActiveOnSite);
+
+        workspace.SaveMachinery(rental);
+        await Task.CompletedTask;
+        return Results.Ok(ToMachineryDto(rental));
+    }
+
+    private static async Task<IResult> ListMachinery(
+        Guid projectId,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+            httpContext, actorFactory, services);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (gate.Actor!.Role != ActorRole.ContractorPm)
+            return Forbidden("Only the Contractor PM may list machinery rentals.");
+
+        if (gate.Actor.OrganisationId is not Guid orgId)
+            return Forbidden("PM organisation scope is required.");
+
+        var snapshot = await gate.Client!.GetSnapshotAsync(projectId, gate.Actor, cancellationToken);
+        if (snapshot is null)
+            return Results.NotFound();
+
+        var workspace = services.GetService<IAttendanceWorkspace>();
+        if (workspace is null)
+            return Unavailable();
+
+        var rentals = await workspace.ListMachineryAsync(projectId, orgId, cancellationToken);
+        return Results.Ok(rentals.Select(ToMachineryDto).ToList());
+    }
+
+    private static async Task<IResult> DemobiliseMachinery(
+        Guid projectId,
+        Guid rentalId,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+            httpContext, actorFactory, services);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (gate.Actor!.Role != ActorRole.ContractorPm)
+            return Forbidden("Only the Contractor PM may demobilise machinery rentals.");
+
+        if (gate.Actor.OrganisationId is not Guid orgId)
+            return Forbidden("PM organisation scope is required.");
+
+        var snapshot = await gate.Client!.GetSnapshotAsync(projectId, gate.Actor, cancellationToken);
+        if (snapshot is null)
+            return Results.NotFound();
+
+        var workspace = services.GetService<IAttendanceWorkspace>();
+        if (workspace is null)
+            return Unavailable();
+
+        var rentals = await workspace.ListMachineryAsync(projectId, orgId, cancellationToken);
+        var rental = rentals.FirstOrDefault(r => r.Id == rentalId);
+        if (rental is null)
+            return Results.NotFound();
+
+        if (rental.Status == MachineryRentalStatus.Demobilised)
+            return Results.Ok(ToMachineryDto(rental));
+
+        var demobilised = rental with
+        {
+            Status = MachineryRentalStatus.Demobilised,
+            EndDate = rental.EndDate ?? DateOnly.FromDateTime(DateTime.UtcNow)
+        };
+        workspace.SaveMachinery(demobilised);
+        await Task.CompletedTask;
+        return Results.Ok(ToMachineryDto(demobilised));
+    }
+
+    private static async Task<IResult> UpsertLabourRate(
+        Guid memberId,
+        LabourRateUpsertRequest? request,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var actorGate = SyntheticActorEndpointGate.ResolveActor(httpContext, actorFactory);
+        if (actorGate.Error is not null)
+            return actorGate.Error;
+
+        if (actorGate.Actor!.Role != ActorRole.ContractorPm)
+            return Forbidden("Only the Contractor PM may upsert labour rates.");
+
+        if (actorGate.Actor.OrganisationId is not Guid orgId)
+            return Forbidden("PM organisation scope is required.");
+
+        if (request is null)
+            return BadRequest("Request body is required.");
+
+        var workspace = services.GetService<IAttendanceWorkspace>();
+        if (workspace is null)
+            return Unavailable();
+
+        var member = await workspace.GetWorkforceMemberAsync(memberId, cancellationToken);
+        if (member is null || member.OrganisationId != orgId)
+            return Results.NotFound();
+
+        var rate = WorkforceLedgerService.UpsertLabourRate(orgId, memberId, request.DailyWageMinorUnits);
+        if (!rate.IsSuccess)
+            return LedgerFailure(rate.Error!);
+
+        workspace.SaveLabourRate(rate.Value!);
+        await Task.CompletedTask;
+        return Results.Ok(new LabourRateDto(
+            rate.Value!.WorkforceMemberId,
+            rate.Value.OrganisationId,
+            rate.Value.DailyWageMinorUnits));
+    }
+
     private static async Task<IResult> GetLabourCostSummary(
         Guid projectId,
         DateOnly? date,
@@ -152,6 +444,7 @@ public static class ActiveProjectWorkforceEndpoints
         var attendance = await workspace.ListAttendanceAsync(
             projectId, ledgerDate, gate.Actor, cancellationToken);
         var rates = await workspace.ListLabourRatesAsync(orgId, cancellationToken);
+        var machinery = await workspace.ListMachineryAsync(projectId, orgId, cancellationToken);
 
         var built = WorkforceLedgerService.BuildDayLedger(
             projectId,
@@ -160,7 +453,7 @@ public static class ActiveProjectWorkforceEndpoints
             members,
             attendance,
             rates,
-            machineryOnSite: []);
+            machinery);
 
         if (!built.IsSuccess)
             return LedgerFailure(built.Error!);
@@ -168,6 +461,30 @@ public static class ActiveProjectWorkforceEndpoints
         var dto = ledgerPolicy.ProjectForPm(gate.Actor, built.Value!);
         return Results.Ok(dto);
     }
+
+    private static WorkforceAllocationDto ToAllocationDto(WorkforceDailyAllocation a) =>
+        new(
+            a.Id,
+            a.ProjectId,
+            a.WorkforceMemberId,
+            a.TaskId,
+            a.DutyDate,
+            a.ShiftType.ToString(),
+            a.AllocatedBySupervisorId,
+            a.CreatedAt);
+
+    private static MachineryRentalDto ToMachineryDto(MachineryRental r) =>
+        new(
+            r.Id,
+            r.ProjectId,
+            r.OrganisationId,
+            r.EquipmentType,
+            r.SupplierVendorId,
+            r.StartDate,
+            r.EndDate,
+            r.DailyRateMinorUnits,
+            r.OperatorIncluded,
+            r.Status.ToString());
 
     private static IResult LedgerFailure(LedgerError error)
     {

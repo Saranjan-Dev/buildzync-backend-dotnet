@@ -8,17 +8,21 @@ namespace BuildZync.Application.TestSupport;
 public sealed class InMemoryStaffingWorkspace : IStaffingWorkspace
 {
     private readonly ConcurrentDictionary<Guid, StaffAssignment> _assignments;
-    private readonly ConcurrentDictionary<Guid, StaffInvitation> _invitations = new();
+    private readonly ConcurrentDictionary<Guid, StaffInvitation> _invitations;
 
     public InMemoryStaffingWorkspace()
-        : this(SyntheticStaffingFixture.SeedAssignments)
+        : this(SyntheticStaffingFixture.SeedAssignments, SyntheticStaffingFixture.SeedInvitations)
     {
     }
 
-    public InMemoryStaffingWorkspace(IEnumerable<StaffAssignment> seed)
+    public InMemoryStaffingWorkspace(
+        IEnumerable<StaffAssignment> seed,
+        IEnumerable<StaffInvitation>? invitations = null)
     {
         _assignments = new ConcurrentDictionary<Guid, StaffAssignment>(
             seed.ToDictionary(a => a.Id));
+        _invitations = new ConcurrentDictionary<Guid, StaffInvitation>(
+            (invitations ?? []).ToDictionary(i => i.Id));
     }
 
     public Task<IReadOnlyList<StaffAssignment>> ListAssignmentsAsync(
@@ -60,6 +64,15 @@ public sealed class InMemoryStaffingWorkspace : IStaffingWorkspace
             .OrderByDescending(i => i.CreatedAt)
             .ToList();
         return Task.FromResult(list);
+    }
+
+    public Task<StaffInvitation?> GetInvitationAsync(
+        Guid invitationId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _invitations.TryGetValue(invitationId, out var invitation);
+        return Task.FromResult(invitation);
     }
 
     public void SaveInvitation(StaffInvitation invitation)

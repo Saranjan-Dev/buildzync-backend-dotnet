@@ -20,5 +20,9 @@ public interface IStaffingWorkspace
         Guid organisationId,
         CancellationToken cancellationToken = default);
 
+    Task<StaffInvitation?> GetInvitationAsync(
+        Guid invitationId,
+        CancellationToken cancellationToken = default);
+
     void SaveInvitation(StaffInvitation invitation);
 }

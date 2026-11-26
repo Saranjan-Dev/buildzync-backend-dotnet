@@ -74,6 +74,9 @@ app.MapActiveProjectEvidenceEndpoints();
 app.MapActiveProjectWorkforceEndpoints();
 app.MapActiveProjectTaskExecutionEndpoints();
 app.MapActiveProjectStaffingEndpoints();
+app.MapActiveProjectCompletionEndpoints();
+app.MapActiveProjectNotificationEndpoints();
+app.MapActiveProjectForecastEndpoints();
 app.MapAdminGovernanceSkeletonEndpoints();
 app.MapAdminGovernanceOperationalEndpoints();
 

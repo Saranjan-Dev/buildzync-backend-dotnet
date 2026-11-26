@@ -37,8 +37,10 @@ public class ActiveProjectHandoverPaymentEndpointTests
 
         var items = JsonSerializer.Deserialize<List<OwnerPublishedHandoverDto>>(body, JsonOptions);
         Assert.NotNull(items);
-        Assert.Single(items!);
-        Assert.Equal(SyntheticHandoverFixture.SubmittedHandoverId, items[0].HandoverId);
+        // Submitted + AcceptedCompleted are Owner-visible; Draft is not.
+        Assert.Equal(2, items!.Count);
+        Assert.Contains(items, i => i.HandoverId == SyntheticHandoverFixture.SubmittedHandoverId);
+        Assert.Contains(items, i => i.HandoverId == SyntheticHandoverFixture.AcceptedHandoverId);
         Assert.DoesNotContain("objectKey", body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("org/proj/handover", body, StringComparison.OrdinalIgnoreCase);
     }

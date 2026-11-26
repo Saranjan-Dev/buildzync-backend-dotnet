@@ -11,6 +11,8 @@ public sealed class InMemoryAttendanceWorkspace : IAttendanceWorkspace
     private readonly ConcurrentDictionary<Guid, WorkforceMember> _members;
     private readonly ConcurrentDictionary<Guid, AttendanceRecord> _attendance;
     private readonly ConcurrentDictionary<Guid, PrivateLabourRate> _labourRates;
+    private readonly ConcurrentDictionary<Guid, WorkforceDailyAllocation> _allocations = new();
+    private readonly ConcurrentDictionary<Guid, MachineryRental> _machinery = new();
 
     public InMemoryAttendanceWorkspace()
         : this(
@@ -104,5 +106,50 @@ public sealed class InMemoryAttendanceWorkspace : IAttendanceWorkspace
     {
         ArgumentNullException.ThrowIfNull(rate);
         _labourRates[rate.WorkforceMemberId] = rate;
+    }
+
+    public Task<IReadOnlyList<WorkforceDailyAllocation>> ListAllocationsAsync(
+        Guid projectId,
+        DateOnly? date,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        IEnumerable<WorkforceDailyAllocation> query = _allocations.Values
+            .Where(a => a.ProjectId == projectId);
+
+        if (date is DateOnly d)
+            query = query.Where(a => a.DutyDate == d);
+
+        IReadOnlyList<WorkforceDailyAllocation> list = query
+            .OrderBy(a => a.DutyDate)
+            .ThenBy(a => a.WorkforceMemberId)
+            .ToList();
+        return Task.FromResult(list);
+    }
+
+    public void SaveAllocation(WorkforceDailyAllocation allocation)
+    {
+        ArgumentNullException.ThrowIfNull(allocation);
+        _allocations[allocation.Id] = allocation;
+    }
+
+    public Task<IReadOnlyList<MachineryRental>> ListMachineryAsync(
+        Guid projectId,
+        Guid organisationId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        IReadOnlyList<MachineryRental> list = _machinery.Values
+            .Where(m => m.ProjectId == projectId && m.OrganisationId == organisationId)
+            .OrderBy(m => m.StartDate)
+            .ThenBy(m => m.EquipmentType)
+            .ToList();
+        return Task.FromResult(list);
+    }
+
+    public void SaveMachinery(MachineryRental rental)
+    {
+        ArgumentNullException.ThrowIfNull(rental);
+        _machinery[rental.Id] = rental;
     }
 }

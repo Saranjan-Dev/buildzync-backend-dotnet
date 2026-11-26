@@ -14,6 +14,12 @@ public interface IAdminGovernanceWorkspace
     Task<IReadOnlyList<PlatformOrganisationAccount>> ListOrganisationsAsync(
         CancellationToken cancellationToken = default);
 
+    Task<PlatformOrganisationAccount?> GetOrganisationAsync(
+        Guid organisationId,
+        CancellationToken cancellationToken = default);
+
+    void SaveOrganisation(PlatformOrganisationAccount organisation);
+
     Task<IReadOnlyList<AdminProjectRegistryRecord>> ListProjectsAsync(
         CancellationToken cancellationToken = default);
 

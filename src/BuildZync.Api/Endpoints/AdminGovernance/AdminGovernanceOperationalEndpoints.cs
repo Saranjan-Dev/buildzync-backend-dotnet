@@ -40,6 +40,21 @@ public static class AdminGovernanceOperationalEndpoints
             .WithTags("AdminGovernance")
             .WithSummary("Reactivate a suspended platform user account with reasoned audit.");
 
+        app.MapGet("/v1/admin/organisations", ListOrganisations)
+            .WithName("ListAdminOrganisations")
+            .WithTags("AdminGovernance")
+            .WithSummary("Admin organisation directory (account status separate from verification).");
+
+        app.MapPost("/v1/admin/organisations/{organisationId:guid}/suspend", SuspendOrganisation)
+            .WithName("SuspendAdminOrganisation")
+            .WithTags("AdminGovernance")
+            .WithSummary("Suspend an organisation account with reasoned audit (verification unchanged).");
+
+        app.MapPost("/v1/admin/organisations/{organisationId:guid}/reactivate", ReactivateOrganisation)
+            .WithName("ReactivateAdminOrganisation")
+            .WithTags("AdminGovernance")
+            .WithSummary("Reactivate a suspended organisation account with reasoned audit.");
+
         app.MapGet("/v1/admin/projects", ListProjects)
             .WithName("ListAdminProjects")
             .WithTags("AdminGovernance")
@@ -59,6 +74,25 @@ public static class AdminGovernanceOperationalEndpoints
             .WithName("PublishAdminAnnouncement")
             .WithTags("AdminGovernance")
             .WithSummary("Publish a draft/validated announcement (payload freezes; idempotent delivery).");
+
+        app.MapPost("/v1/admin/announcements/{announcementId:guid}/withdraw", WithdrawAnnouncement)
+            .WithName("WithdrawAdminAnnouncement")
+            .WithTags("AdminGovernance")
+            .WithSummary("Withdraw a published/queued announcement; payload stays frozen.");
+
+        app.MapGet(
+                "/v1/admin/announcements/{announcementId:guid}/delivery-attempts",
+                ListAnnouncementDeliveries)
+            .WithName("ListAdminAnnouncementDeliveries")
+            .WithTags("AdminGovernance")
+            .WithSummary("List delivery attempts for an announcement payload version.");
+
+        app.MapPost(
+                "/v1/admin/announcements/{announcementId:guid}/delivery-attempts/{attemptId:guid}/retry",
+                RetryAnnouncementDelivery)
+            .WithName("RetryAdminAnnouncementDelivery")
+            .WithTags("AdminGovernance")
+            .WithSummary("Retry or acknowledge a delivery attempt; Sent/Delivered retries are no-ops.");
 
         app.MapGet("/v1/admin/settings", ListSettings)
             .WithName("ListAdminSettings")
@@ -210,6 +244,94 @@ public static class AdminGovernanceOperationalEndpoints
         return Results.Ok(userOrgPolicy.ProjectUser(gate.Actor!, result.Value.Account));
     }
 
+    private static async Task<IResult> ListOrganisations(
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        AdminUserOrgProjectionPolicy userOrgPolicy,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = AdminGovernanceHttp.ResolveAdminWorkspace(httpContext, actorFactory, services);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        var orgs = await gate.Workspace!.ListOrganisationsAsync(cancellationToken);
+        var payload = orgs.Select(o => userOrgPolicy.ProjectOrganisation(gate.Actor!, o)).ToList();
+        return Results.Ok(payload);
+    }
+
+    private static async Task<IResult> SuspendOrganisation(
+        Guid organisationId,
+        AdminAccountRestrictionRequest? request,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        AdminUserOrgProjectionPolicy userOrgPolicy,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = AdminGovernanceHttp.ResolveAdminWorkspace(
+            httpContext, actorFactory, services, requireWrite: true);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (request is null || string.IsNullOrWhiteSpace(request.Reason))
+            return AdminGovernanceHttp.BadRequest("reason and expectedRowVersion are required.");
+
+        var target = await gate.Workspace!.GetOrganisationAsync(organisationId, cancellationToken);
+        if (target is null)
+            return Results.NotFound();
+
+        var result = AdminUserOrgGovernanceService.SuspendOrganisation(
+            gate.Actor!,
+            target,
+            request.Reason,
+            DateTimeOffset.UtcNow,
+            request.ExpectedRowVersion);
+
+        if (!result.IsSuccess)
+            return AdminGovernanceHttp.DomainFailure(result.Error!);
+
+        gate.Workspace.SaveOrganisation(result.Value!.Organisation);
+        gate.Workspace.AppendAudit(result.Value.AuditEvent);
+        return Results.Ok(userOrgPolicy.ProjectOrganisation(gate.Actor!, result.Value.Organisation));
+    }
+
+    private static async Task<IResult> ReactivateOrganisation(
+        Guid organisationId,
+        AdminAccountRestrictionRequest? request,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        AdminUserOrgProjectionPolicy userOrgPolicy,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = AdminGovernanceHttp.ResolveAdminWorkspace(
+            httpContext, actorFactory, services, requireWrite: true);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (request is null || string.IsNullOrWhiteSpace(request.Reason))
+            return AdminGovernanceHttp.BadRequest("reason and expectedRowVersion are required.");
+
+        var target = await gate.Workspace!.GetOrganisationAsync(organisationId, cancellationToken);
+        if (target is null)
+            return Results.NotFound();
+
+        var result = AdminUserOrgGovernanceService.ReactivateOrganisation(
+            gate.Actor!,
+            target,
+            request.Reason,
+            DateTimeOffset.UtcNow,
+            request.ExpectedRowVersion);
+
+        if (!result.IsSuccess)
+            return AdminGovernanceHttp.DomainFailure(result.Error!);
+
+        gate.Workspace.SaveOrganisation(result.Value!.Organisation);
+        gate.Workspace.AppendAudit(result.Value.AuditEvent);
+        return Results.Ok(userOrgPolicy.ProjectOrganisation(gate.Actor!, result.Value.Organisation));
+    }
+
     private static async Task<IResult> ListProjects(
         string? district,
         string? lifecycleStatus,
@@ -336,6 +458,119 @@ public static class AdminGovernanceOperationalEndpoints
 
         return Results.Ok(announcementPolicy.ProjectSummary(gate.Actor!, published.Value.Announcement));
     }
+
+    private static async Task<IResult> WithdrawAnnouncement(
+        Guid announcementId,
+        AdminAnnouncementWithdrawRequest? request,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        AdminAnnouncementProjectionPolicy announcementPolicy,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = AdminGovernanceHttp.ResolveAdminWorkspace(
+            httpContext, actorFactory, services, requireWrite: true);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (request is null || string.IsNullOrWhiteSpace(request.Reason))
+            return AdminGovernanceHttp.BadRequest("reason is required.");
+
+        var announcement = await gate.Workspace!.GetAnnouncementAsync(announcementId, cancellationToken);
+        if (announcement is null)
+            return Results.NotFound();
+
+        var withdrawn = AdminAnnouncementService.ModerateWithdraw(
+            gate.Actor!,
+            announcement,
+            request.Reason,
+            DateTimeOffset.UtcNow);
+
+        if (!withdrawn.IsSuccess)
+            return AdminGovernanceHttp.DomainFailure(withdrawn.Error!);
+
+        gate.Workspace.SaveAnnouncement(withdrawn.Value!.Announcement);
+        gate.Workspace.AppendAudit(withdrawn.Value.AuditEvent);
+        return Results.Ok(announcementPolicy.ProjectSummary(gate.Actor!, withdrawn.Value.Announcement));
+    }
+
+    private static async Task<IResult> ListAnnouncementDeliveries(
+        Guid announcementId,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = AdminGovernanceHttp.ResolveAdminWorkspace(httpContext, actorFactory, services);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        var announcement = await gate.Workspace!.GetAnnouncementAsync(announcementId, cancellationToken);
+        if (announcement is null)
+            return Results.NotFound();
+
+        var attempts = await gate.Workspace.ListDeliveryAttemptsAsync(announcementId, cancellationToken);
+        return Results.Ok(attempts.Select(ToDeliveryDto).ToList());
+    }
+
+    private static async Task<IResult> RetryAnnouncementDelivery(
+        Guid announcementId,
+        Guid attemptId,
+        AdminAnnouncementDeliveryRetryRequest? request,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var gate = AdminGovernanceHttp.ResolveAdminWorkspace(
+            httpContext, actorFactory, services, requireWrite: true);
+        if (gate.Error is not null)
+            return gate.Error;
+
+        if (request is null)
+            return AdminGovernanceHttp.BadRequest("Request body is required.");
+
+        var announcement = await gate.Workspace!.GetAnnouncementAsync(announcementId, cancellationToken);
+        if (announcement is null)
+            return Results.NotFound();
+
+        var attempts = await gate.Workspace.ListDeliveryAttemptsAsync(announcementId, cancellationToken);
+        var attempt = attempts.FirstOrDefault(a => a.Id == attemptId);
+        if (attempt is null)
+            return Results.NotFound();
+
+        var retried = AdminAnnouncementService.RetryDelivery(
+            gate.Actor!,
+            announcement,
+            attempt,
+            request.DeliverySucceeded,
+            DateTimeOffset.UtcNow,
+            request.ErrorCode);
+
+        if (!retried.IsSuccess)
+            return AdminGovernanceHttp.DomainFailure(retried.Error!);
+
+        gate.Workspace.SaveAnnouncement(retried.Value!.Announcement);
+        gate.Workspace.SaveDeliveryAttempt(retried.Value.Attempt);
+        if (retried.Value.AuditEvent is not null)
+            gate.Workspace.AppendAudit(retried.Value.AuditEvent);
+
+        return Results.Ok(ToDeliveryDto(retried.Value.Attempt));
+    }
+
+    private static AdminAnnouncementDeliveryAttemptDto ToDeliveryDto(AnnouncementDeliveryAttempt a) =>
+        new(
+            a.Id,
+            a.AnnouncementId,
+            a.PayloadVersion,
+            a.Channel.ToString(),
+            a.IdempotencyKey,
+            a.Status.ToString(),
+            a.AttemptNo,
+            a.LastErrorCode,
+            a.QueuedAt,
+            a.LastAttemptedAt,
+            a.NextRetryAt);
 
     private static async Task<IResult> ListSettings(
         HttpContext httpContext,

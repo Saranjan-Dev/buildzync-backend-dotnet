@@ -30,4 +30,14 @@ public interface IChatWorkspace
     void SaveMembership(ChatThreadMembership membership);
 
     void SaveMessage(ProjectChatMessage message, IReadOnlyList<NotificationOutboxEntry> outbox);
+
+    Task<IReadOnlyList<NotificationOutboxEntry>> ListOutboxAsync(
+        Guid projectId,
+        CancellationToken cancellationToken = default);
+
+    Task<NotificationOutboxEntry?> GetOutboxEntryAsync(
+        Guid entryId,
+        CancellationToken cancellationToken = default);
+
+    void SaveOutboxEntry(NotificationOutboxEntry entry);
 }

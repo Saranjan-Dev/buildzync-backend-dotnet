@@ -6,7 +6,7 @@ using BuildZync.Domain.Modules.Staffing;
 namespace BuildZync.Api.Endpoints.ActiveProject;
 
 /// <summary>
-/// Batch-12 staffing HTTP: supervisor project grants + invites (M4-03).
+/// Batch-12/14 staffing HTTP: supervisor project grants + invite lifecycle (M4-03).
 /// </summary>
 public static class ActiveProjectStaffingEndpoints
 {
@@ -43,6 +43,16 @@ public static class ActiveProjectStaffingEndpoints
             .WithName("ListStaffInvites")
             .WithTags("ActiveProject")
             .WithSummary("List organisation staff invitations (never returns raw tokens).");
+
+        app.MapPost("/v1/contractor/staff-invites/{invitationId:guid}/accept", AcceptInvite)
+            .WithName("AcceptStaffInvite")
+            .WithTags("ActiveProject")
+            .WithSummary("Accept a pending SiteSupervisor invitation (no account provisioning).");
+
+        app.MapPost("/v1/contractor/staff-invites/{invitationId:guid}/revoke", RevokeInvite)
+            .WithName("RevokeStaffInvite")
+            .WithTags("ActiveProject")
+            .WithSummary("PM revokes a pending invitation (accepted invites cannot be revoked).");
 
         return app;
     }
@@ -204,6 +214,70 @@ public static class ActiveProjectStaffingEndpoints
 
         var invites = await workspace.ListInvitationsAsync(orgId, cancellationToken);
         return Results.Ok(invites.Select(ToInviteDto).ToList());
+    }
+
+    private static async Task<IResult> AcceptInvite(
+        Guid invitationId,
+        StaffInviteAcceptRequest? request,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var actorGate = SyntheticActorEndpointGate.ResolveActor(httpContext, actorFactory);
+        if (actorGate.Error is not null)
+            return actorGate.Error;
+
+        if (request?.ExpectedInvitationId is Guid expected && expected != invitationId)
+            return BadRequest("expectedInvitationId does not match route invitationId.");
+
+        var workspace = services.GetService<IStaffingWorkspace>();
+        if (workspace is null)
+            return Unavailable();
+
+        var invite = await workspace.GetInvitationAsync(invitationId, cancellationToken);
+        if (invite is null)
+            return Results.NotFound();
+
+        var accepted = StaffInviteService.Accept(invite, actorGate.Actor!.UserId, DateTimeOffset.UtcNow);
+        if (!accepted.IsSuccess)
+            return StaffFailure(accepted.Error!);
+
+        workspace.SaveInvitation(accepted.Value!);
+        return Results.Ok(ToInviteDto(accepted.Value!));
+    }
+
+    private static async Task<IResult> RevokeInvite(
+        Guid invitationId,
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var actorGate = SyntheticActorEndpointGate.ResolveActor(httpContext, actorFactory);
+        if (actorGate.Error is not null)
+            return actorGate.Error;
+
+        if (actorGate.Actor!.Role != ActorRole.ContractorPm)
+            return Forbidden("Only the Contractor PM may revoke staff invites.");
+
+        if (actorGate.Actor.OrganisationId is not Guid orgId)
+            return Forbidden("PM organisation scope is required.");
+
+        var workspace = services.GetService<IStaffingWorkspace>();
+        if (workspace is null)
+            return Unavailable();
+
+        var invite = await workspace.GetInvitationAsync(invitationId, cancellationToken);
+        if (invite is null || invite.OrganisationId != orgId)
+            return Results.NotFound();
+
+        var revoked = StaffInviteService.Revoke(invite, DateTimeOffset.UtcNow);
+        if (!revoked.IsSuccess)
+            return StaffFailure(revoked.Error!);
+
+        workspace.SaveInvitation(revoked.Value!);
+        return Results.Ok(ToInviteDto(revoked.Value!));
     }
 
     private static async Task<(
