@@ -4,6 +4,7 @@ using BuildZync.Contracts.Modules.AdminGovernance;
 using BuildZync.Contracts.Modules.Documents;
 using BuildZync.Domain.Common;
 using BuildZync.Domain.Modules.AdminGovernance;
+using BuildZync.Infrastructure.Persistence;
 using BuildZync.Domain.Modules.Documents;
 
 namespace BuildZync.Api.Endpoints.AdminGovernance;
@@ -213,8 +214,15 @@ public static class AdminGovernanceOperationalEndpoints
         ISyntheticActorContextFactory actorFactory,
         AdminMetadataProjectionPolicy metadataPolicy,
         IServiceProvider services,
+        BuildZyncDbContext db,
         CancellationToken cancellationToken)
     {
+        if (httpContext.User?.Identity?.IsAuthenticated == true)
+        {
+            return await AdminPlatformDirectoryEndpoints.GetPostgresDashboardAsync(
+                httpContext, actorFactory, db, cancellationToken);
+        }
+
         var gate = AdminGovernanceHttp.ResolveAdminWorkspace(httpContext, actorFactory, services);
         if (gate.Error is not null)
             return gate.Error;
@@ -257,8 +265,15 @@ public static class AdminGovernanceOperationalEndpoints
         ISyntheticActorContextFactory actorFactory,
         AdminUserOrgProjectionPolicy userOrgPolicy,
         IServiceProvider services,
+        BuildZyncDbContext db,
         CancellationToken cancellationToken)
     {
+        if (httpContext.User?.Identity?.IsAuthenticated == true)
+        {
+            return await AdminPlatformDirectoryEndpoints.ListPostgresUsersAsync(
+                httpContext, actorFactory, db, cancellationToken);
+        }
+
         var gate = AdminGovernanceHttp.ResolveAdminWorkspace(httpContext, actorFactory, services);
         if (gate.Error is not null)
             return gate.Error;
@@ -474,8 +489,15 @@ public static class AdminGovernanceOperationalEndpoints
         ISyntheticActorContextFactory actorFactory,
         AdminMetadataProjectionPolicy metadataPolicy,
         IServiceProvider services,
+        BuildZyncDbContext db,
         CancellationToken cancellationToken)
     {
+        if (httpContext.User?.Identity?.IsAuthenticated == true)
+        {
+            return await AdminPlatformDirectoryEndpoints.ListPostgresProjectsAsync(
+                httpContext, actorFactory, db, cancellationToken);
+        }
+
         var gate = AdminGovernanceHttp.ResolveAdminWorkspace(httpContext, actorFactory, services);
         if (gate.Error is not null)
             return gate.Error;
@@ -573,8 +595,15 @@ public static class AdminGovernanceOperationalEndpoints
         ISyntheticActorContextFactory actorFactory,
         AdminAnnouncementProjectionPolicy announcementPolicy,
         IServiceProvider services,
+        BuildZyncDbContext db,
         CancellationToken cancellationToken)
     {
+        if (httpContext.User?.Identity?.IsAuthenticated == true)
+        {
+            return await AdminPlatformDirectoryEndpoints.ListPostgresAnnouncementsSnapshotAsync(
+                httpContext, actorFactory, db, cancellationToken);
+        }
+
         var gate = AdminGovernanceHttp.ResolveAdminWorkspace(httpContext, actorFactory, services);
         if (gate.Error is not null)
             return gate.Error;
@@ -604,13 +633,20 @@ public static class AdminGovernanceOperationalEndpoints
     }
 
     private static async Task<IResult> CreateAnnouncement(
-        AdminAnnouncementCreateRequest? request,
         HttpContext httpContext,
         ISyntheticActorContextFactory actorFactory,
         AdminAnnouncementProjectionPolicy announcementPolicy,
         IServiceProvider services,
+        BuildZyncDbContext db,
         CancellationToken cancellationToken)
     {
+        if (httpContext.User?.Identity?.IsAuthenticated == true)
+        {
+            return await AdminPlatformDirectoryEndpoints.CreatePostgresAnnouncementAsync(
+                httpContext, actorFactory, db, cancellationToken);
+        }
+
+        var request = await httpContext.Request.ReadFromJsonAsync<AdminAnnouncementCreateRequest>(cancellationToken);
         var gate = AdminGovernanceHttp.ResolveAdminWorkspace(
             httpContext, actorFactory, services, requireWrite: true);
         if (gate.Error is not null)
