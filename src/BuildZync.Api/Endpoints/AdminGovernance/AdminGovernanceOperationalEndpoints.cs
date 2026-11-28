@@ -195,15 +195,7 @@ public static class AdminGovernanceOperationalEndpoints
             .WithTags("AdminGovernance")
             .WithSummary("Load one immutable Admin audit event by id (metadata only).");
 
-        app.MapGet("/v1/admin/audit-logs", ListAudit)
-            .WithName("ListAdminAuditLogs")
-            .WithTags("AdminGovernance")
-            .WithSummary("Forensic audit ledger (register synonym of /v1/admin/audit).");
-
-        app.MapGet("/v1/admin/audit-logs/{auditEventId:guid}", GetAuditEvent)
-            .WithName("GetAdminAuditLog")
-            .WithTags("AdminGovernance")
-            .WithSummary("Inspect one audit event (register synonym of /v1/admin/audit/{eventId}).");
+        // /v1/admin/audit-logs is owned by MapAdminVerificationAndAuditEndpoints (EF ledger).
 
         return app;
     }

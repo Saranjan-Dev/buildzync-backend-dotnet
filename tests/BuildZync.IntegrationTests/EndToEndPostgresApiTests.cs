@@ -33,12 +33,11 @@ namespace BuildZync.IntegrationTests;
 
 /// <summary>
 /// Full end-to-end integration test against live PostgreSQL with real M1 JWT Bearer authentication
-/// and zero synthetic fixtures.
+/// and zero synthetic fixtures. Skipped unless <c>BUILDZYNC_E2E_POSTGRES_CONNECTION</c> is set.
 /// </summary>
 public sealed class EndToEndPostgresApiTests
 {
-    private const string LocalPostgresConnection =
-        "Host=127.0.0.1;Port=5432;Database=buildzync_dev2_local;Username=postgres;Password=159753";
+    public const string ConnectionVariable = "BUILDZYNC_E2E_POSTGRES_CONNECTION";
 
     private const string Issuer = "https://e2e.buildzync.test/auth";
 
@@ -47,16 +46,19 @@ public sealed class EndToEndPostgresApiTests
         PropertyNameCaseInsensitive = true
     };
 
-    [Fact]
+    [LocalPostgresE2eFact]
     public async Task Full_End_To_End_Http_To_Postgres_Flow_Works_Across_All_Modules()
     {
+        var connection = Environment.GetEnvironmentVariable(ConnectionVariable)
+            ?? throw new InvalidOperationException($"{ConnectionVariable} must be set to run this test.");
+
         using var rsa = RSA.Create(3072);
         var keyPem = rsa.ExportPkcs8PrivateKeyPem();
 
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
-            builder.UseSetting($"ConnectionStrings:{BuildZyncConnection.Name}", LocalPostgresConnection);
+            builder.UseSetting($"ConnectionStrings:{BuildZyncConnection.Name}", connection);
             builder.UseSetting(SyntheticFixtureEnvironment.EnableConfigKey, "false");
             builder.ConfigureServices(services =>
             {
@@ -514,5 +516,21 @@ public sealed class EndToEndPostgresApiTests
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
         return client;
+    }
+}
+
+/// <summary>
+/// Visible skip unless an explicit disposable Postgres connection is authorized for local E2E.
+/// </summary>
+public sealed class LocalPostgresE2eFactAttribute : FactAttribute
+{
+    public LocalPostgresE2eFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(
+                Environment.GetEnvironmentVariable(EndToEndPostgresApiTests.ConnectionVariable)))
+        {
+            Skip =
+                $"NOT_RUN. Set {EndToEndPostgresApiTests.ConnectionVariable} for the authorized local Postgres E2E database.";
+        }
     }
 }

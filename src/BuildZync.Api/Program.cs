@@ -210,7 +210,6 @@ app.MapActiveProjectNotificationEndpoints();
 app.MapActiveProjectForecastEndpoints();
 app.MapAdminGovernanceSkeletonEndpoints();
 app.MapAdminGovernanceOperationalEndpoints();
-app.MapApprovedM2Handlers();
 app.MapM2TenderExtendedEndpoints();
 app.MapAdvisoryAndVaultEndpoints();
 
