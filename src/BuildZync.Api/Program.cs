@@ -13,6 +13,7 @@ using BuildZync.Infrastructure.Identity;
 using BuildZync.Application.DependencyInjection;
 using BuildZync.Infrastructure.DependencyInjection;
 using BuildZync.Infrastructure.Persistence;
+using BuildZync.Infrastructure.Persistence.Seeding;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -33,15 +34,20 @@ var localDevGateApproved = builder.Environment.IsDevelopment()
     && !string.IsNullOrWhiteSpace(localDevIssuer)
     && !string.IsNullOrWhiteSpace(localDevKeyPem)
     && builder.Configuration.GetValue<bool>("BuildZync:LocalDev:EnableSessionIssuance");
+var configuredUseDevelopmentKey = builder.Configuration.GetValue("BuildZync:Session:UseDevelopmentKey", false);
+var allowEphemeralForTests = builder.Configuration.GetValue("BuildZync:Session:AllowEphemeralSigningKeyForTests", false);
 
-if (string.IsNullOrWhiteSpace(configuredSessionIssuer) && configuredSigningThumbprints.Length == 0 && !localDevGateApproved)
+if (string.IsNullOrWhiteSpace(configuredSessionIssuer)
+    && configuredSigningThumbprints.Length == 0
+    && !configuredUseDevelopmentKey
+    && !localDevGateApproved)
 {
     builder.Services.AddAuthentication("BuildZyncUnavailable")
         .AddScheme<AuthenticationSchemeOptions, UnavailableSessionAuthenticationHandler>("BuildZyncUnavailable", _ => { });
 }
-else if (!string.IsNullOrWhiteSpace(configuredSessionIssuer) || configuredSigningThumbprints.Length > 0)
+else if (configuredSigningThumbprints.Length > 0)
 {
-    if (string.IsNullOrWhiteSpace(configuredSessionIssuer) || configuredSigningThumbprints.Length == 0)
+    if (string.IsNullOrWhiteSpace(configuredSessionIssuer))
     {
         throw new InvalidOperationException("BuildZync session issuer and managed signing certificates must be configured together.");
     }
@@ -50,9 +56,25 @@ else if (!string.IsNullOrWhiteSpace(configuredSessionIssuer) || configuredSignin
     var signingKeys = new CertificateStoreBuildZyncSigningKeyProvider(configuredSigningThumbprints);
     builder.Services.AddSingleton<IBuildZyncSigningKeyProvider>(signingKeys);
     builder.Services.AddBuildZyncJwtBearerAuthentication(configuredSessionIssuer, signingKeys);
-    builder.Services.AddSingleton(new BuildZyncAccessTokenIssuer(configuredSessionIssuer, signingKeys));
+    builder.Services.AddSingleton(sp => new BuildZyncAccessTokenIssuer(
+        configuredSessionIssuer,
+        signingKeys,
+        sp.GetService<ISessionIssuanceGate>()));
 }
-else
+else if (configuredUseDevelopmentKey
+    && !string.IsNullOrWhiteSpace(configuredSessionIssuer)
+    && (builder.Environment.IsDevelopment() || allowEphemeralForTests))
+{
+    BuildZyncAccessTokenPolicy.ValidateIssuer(configuredSessionIssuer);
+    var signingKeys = new DevelopmentBuildZyncSigningKeyProvider();
+    builder.Services.AddSingleton<IBuildZyncSigningKeyProvider>(signingKeys);
+    builder.Services.AddBuildZyncJwtBearerAuthentication(configuredSessionIssuer, signingKeys);
+    builder.Services.AddSingleton(sp => new BuildZyncAccessTokenIssuer(
+        configuredSessionIssuer,
+        signingKeys,
+        sp.GetService<ISessionIssuanceGate>()));
+}
+else if (localDevGateApproved)
 {
     BuildZyncAccessTokenPolicy.ValidateIssuer(localDevIssuer!);
     var devSigningKeys = new DevelopmentUserSecretsSigningKeyProvider(localDevKeyPem!);
@@ -61,6 +83,10 @@ else
     builder.Services.AddSingleton<ISessionIssuanceGate>(devGate);
     builder.Services.AddBuildZyncJwtBearerAuthentication(localDevIssuer!, devSigningKeys);
     builder.Services.AddSingleton(new BuildZyncAccessTokenIssuer(localDevIssuer!, devSigningKeys, devGate));
+}
+else
+{
+    throw new InvalidOperationException("BuildZync session issuer and managed signing certificates must be configured together.");
 }
 builder.Services.AddAuthorization();
 
@@ -75,8 +101,9 @@ if (!string.IsNullOrEmpty(sessionSameSite)
 builder.Services.AddCors(options => options.AddPolicy("BuildZyncSessionBrowser", policy =>
 {
     if (sessionOrigins.Length > 0) policy.WithOrigins(sessionOrigins);
-    policy.AllowCredentials().WithMethods("GET", "POST", "PATCH", "DELETE", "OPTIONS")
-        .WithHeaders("Authorization", "Content-Type", "X-CSRF-Token");
+    policy.AllowCredentials().WithMethods("GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS")
+        .WithHeaders("Authorization", "Content-Type", "X-CSRF-Token", "If-Match")
+        .WithExposedHeaders("ETag");
 }));
 
 // BuildZync application and database
@@ -93,7 +120,13 @@ builder.Services.AddBuildZyncPersistence(
 
 if (localDevGateApproved)
 {
-    builder.Services.Replace(ServiceDescriptor.Scoped<ISessionIssuanceGate>(_ => new DevelopmentConfiguredSessionIssuanceGate(true)));
+    builder.Services.Replace(ServiceDescriptor.Singleton<ISessionIssuanceGate>(_ => new DevelopmentConfiguredSessionIssuanceGate(true)));
+}
+else if ((configuredSigningThumbprints.Length > 0 || configuredUseDevelopmentKey)
+    && !string.IsNullOrWhiteSpace(configuredSessionIssuer))
+{
+    var enableIssuance = builder.Configuration.GetValue("BuildZync:Session:EnableIssuance", true);
+    builder.Services.AddSingleton<ISessionIssuanceGate>(new ConfiguredSessionIssuanceGate(enableIssuance));
 }
 
 // Existing Dev2 features
@@ -117,6 +150,10 @@ await DevelopmentAdminSeeder.SeedIfConfiguredAsync(
     builder.Configuration,
     isDirectApiHost);
 
+await BuildZyncPlatformSeeder.SeedIfDevelopmentAsync(
+    app.Services,
+    app.Environment,
+    isDirectApiHost);
 // OpenAPI + Swagger UI: Development only
 if (app.Environment.IsDevelopment())
 {
@@ -142,6 +179,14 @@ app.MapProjectOwnerAuthEndpoints();
 app.MapAdminAuthEndpoints();
 app.MapSiteSupervisorAuthEndpoints();
 app.MapBuildZyncSessionEndpoints();
+app.MapApprovedM2Handlers();
+app.MapM2CoreEndpoints();
+app.MapContractorCompanyEndpoints();
+app.MapContractorOperationsEndpoints();
+app.MapOwnerWorkspaceEndpoints();
+app.MapAgreementLifecycleEndpoints();
+app.MapAdminVerificationAndAuditEndpoints();
+app.MapAdminPlatformDirectoryEndpoints();
 app.MapActiveProjectSkeletonEndpoints();
 app.MapActiveProjectReadEndpoints();
 app.MapActiveProjectTaskEndpoints();

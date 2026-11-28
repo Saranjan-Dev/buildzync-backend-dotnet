@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using BuildZync.Application.Abstractions;
 using BuildZync.Application.Features.DecisionsVariations;
 using BuildZync.Contracts.Common;

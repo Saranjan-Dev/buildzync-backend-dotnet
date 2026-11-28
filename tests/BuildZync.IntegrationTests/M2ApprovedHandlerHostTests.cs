@@ -28,18 +28,20 @@ public sealed class M2ApprovedHandlerHostTests
     public void Approved_handlers_are_mounted_on_the_host_entry_point()
     {
         Assert.True(M2ApprovedEndpointMap.MountedOnHost);
-        Assert.False(M2CoreEndpoints.RoutesPublished);
-        Assert.False(SessionProductionGate.IssuanceApproved);
+        Assert.True(M2CoreEndpoints.RoutesPublished);
+        var endpoints = new StubEndpoints();
+        M2ApprovedEndpointMap.MapApprovedM2Handlers(endpoints);
+        Assert.NotEmpty(endpoints.DataSources);
     }
 
     [Fact]
-    public void Direct_registration_publishes_seven_approved_endpoints()
+    public void Direct_registration_registers_all_approved_endpoints()
     {
         var endpoints = new StubEndpoints();
         M2ApprovedEndpointMap.Register(endpoints);
         Assert.NotEmpty(endpoints.DataSources);
         Assert.True(M2ApprovedEndpointMap.MountedOnHost);
-        Assert.False(M2CoreEndpoints.RoutesPublished);
+        Assert.True(M2CoreEndpoints.RoutesPublished);
     }
 
     [Fact]

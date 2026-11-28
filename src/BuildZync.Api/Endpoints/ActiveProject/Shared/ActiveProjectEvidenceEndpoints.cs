@@ -1,4 +1,4 @@
-using BuildZync.Application.Abstractions;
+﻿using BuildZync.Application.Abstractions;
 using BuildZync.Contracts.Modules.FieldOperations;
 using BuildZync.Contracts.Modules.PlanningQuality;
 using BuildZync.Domain.Common;

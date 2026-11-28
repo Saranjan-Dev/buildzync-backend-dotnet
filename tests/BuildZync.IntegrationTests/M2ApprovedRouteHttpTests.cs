@@ -15,7 +15,7 @@ public sealed class M2ApprovedRouteHttpTests
         "Host=127.0.0.1;Port=9;Database=buildzync_model_check;Username=model;Password=unused";
 
     [Fact]
-    public async Task Approved_routes_are_mounted_and_require_authentication_fail_closed()
+    public async Task Approved_routes_enforce_session_bearer_authorization()
     {
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {

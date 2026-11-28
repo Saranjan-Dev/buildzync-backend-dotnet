@@ -1,4 +1,4 @@
-using BuildZync.Application.Abstractions;
+﻿using BuildZync.Application.Abstractions;
 using BuildZync.Contracts.Modules.ActiveProject;
 
 namespace BuildZync.Api.Endpoints.ActiveProject;

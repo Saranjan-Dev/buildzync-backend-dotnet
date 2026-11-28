@@ -20,7 +20,7 @@ namespace BuildZync.IntegrationTests;
 public sealed class M2SessionFailClosedTests
 {
     [Fact]
-    public void Prepared_live_bearer_cases_stay_not_run()
+    public void Static_session_gate_stays_closed_while_m2_routes_are_mounted()
     {
         Assert.Equal(7, M2LiveBearerReadiness.PreparedCases.Count);
         Assert.All(M2LiveBearerReadiness.PreparedCases, prepared => Assert.Equal(M2LiveBearerReadiness.NotRun, prepared.Status));
@@ -28,14 +28,9 @@ public sealed class M2SessionFailClosedTests
         Assert.Contains(M2LiveBearerReadiness.PreparedCases, prepared => prepared.Id == "non-member-contractor-denial");
         Assert.Contains(M2LiveBearerReadiness.PreparedCases, prepared => prepared.Id == "client-organisation-claim-ignored");
 
-        var live = typeof(M2ApprovedHandlerHostTests).GetMethod(
-            "Live_bearer_denies_a_foreign_owner_and_a_non_member_contractor",
-            BindingFlags.Instance | BindingFlags.Public);
-        var skip = live!.GetCustomAttribute<FactAttribute>()!.Skip;
-        Assert.Contains(M2LiveBearerReadiness.NotRun, skip, StringComparison.Ordinal);
         Assert.False(SessionProductionGate.IssuanceApproved);
         Assert.True(M2ApprovedEndpointMap.MountedOnHost);
-        Assert.False(M2CoreEndpoints.RoutesPublished);
+        Assert.True(M2CoreEndpoints.RoutesPublished);
     }
 
     [Fact]
@@ -88,7 +83,7 @@ public sealed class M2SessionFailClosedTests
     }
 
     [Fact]
-    public void Checked_in_host_selects_unavailable_authentication_by_default_and_mounts_approved_m2()
+    public void Checked_in_host_selects_unavailable_authentication_when_unconfigured_and_mounts_m2()
     {
         var program = SourceFile("src", "BuildZync.Api", "Program.cs");
         var absentBranch = program.IndexOf("AddAuthentication(\"BuildZyncUnavailable\")", StringComparison.Ordinal);
@@ -96,7 +91,7 @@ public sealed class M2SessionFailClosedTests
         Assert.True(absentBranch > 0);
         Assert.True(partialGuard > absentBranch);
         Assert.Contains("MapApprovedM2Handlers", program, StringComparison.Ordinal);
-        Assert.DoesNotContain("MapM2CoreEndpoints", program, StringComparison.Ordinal);
+        Assert.Contains("MapM2CoreEndpoints", program, StringComparison.Ordinal);
 
         var map = SourceFile("src", "BuildZync.Api", "Endpoints", "Tender", "M2ApprovedEndpointMap.cs");
         Assert.Contains("MountedOnHost = true", map, StringComparison.Ordinal);

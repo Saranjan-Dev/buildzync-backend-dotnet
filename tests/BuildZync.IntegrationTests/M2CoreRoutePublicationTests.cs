@@ -7,13 +7,14 @@ namespace BuildZync.IntegrationTests;
 public sealed class M2CoreRoutePublicationTests
 {
     [Fact]
-    public void Core_tender_routes_remain_gated_while_approved_m2_routes_are_mounted()
+    public void Core_tender_routes_are_published()
     {
         var endpoints = new StubEndpoints();
-        Assert.False(M2CoreEndpoints.RoutesPublished);
+        Assert.True(M2CoreEndpoints.RoutesPublished);
         Assert.True(M2ApprovedEndpointMap.MountedOnHost);
-        Assert.Throws<InvalidOperationException>(() => M2CoreEndpoints.MapM2CoreEndpoints(endpoints));
-        Assert.Empty(endpoints.DataSources);
+        M2CoreEndpoints.MapM2CoreEndpoints(endpoints);
+        M2ApprovedEndpointMap.MapApprovedM2Handlers(endpoints);
+        Assert.NotEmpty(endpoints.DataSources);
     }
 
     private sealed class StubEndpoints : IEndpointRouteBuilder

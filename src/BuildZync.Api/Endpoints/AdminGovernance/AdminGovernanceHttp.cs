@@ -9,6 +9,13 @@ namespace BuildZync.Api.Endpoints.AdminGovernance;
 /// <summary>Shared Admin governance HTTP helpers (production JWT + MFA, or synthetic fixtures when enabled).</summary>
 internal static class AdminGovernanceHttp
 {
+    /// <summary>Sync shim for develop Admin directory/verification endpoints; prefer <see cref="ResolveAdminActorAsync"/>.</summary>
+    public static (ActorContext? Actor, IResult? Error) ResolveAdminActor(
+        HttpContext httpContext,
+        ISyntheticActorContextFactory actorFactory)
+        => ResolveAdminActorAsync(httpContext, actorFactory, httpContext.RequestAborted)
+            .GetAwaiter().GetResult();
+
     public static async Task<(ActorContext? Actor, IResult? Error)> ResolveAdminActorAsync(
         HttpContext httpContext,
         ISyntheticActorContextFactory actorFactory,
@@ -29,6 +36,21 @@ internal static class AdminGovernanceHttp
 
         return (actorGate.Actor, null);
     }
+
+    /// <summary>Sync shim for develop Admin endpoints; prefer <see cref="ResolveAdminWorkspaceAsync"/>.</summary>
+    public static (ActorContext? Actor, IAdminGovernanceWorkspace? Workspace, IResult? Error)
+        ResolveAdminWorkspace(
+            HttpContext httpContext,
+            ISyntheticActorContextFactory actorFactory,
+            IServiceProvider services,
+            bool requireWrite = false)
+        => ResolveAdminWorkspaceAsync(
+                httpContext,
+                actorFactory,
+                services,
+                requireWrite,
+                httpContext.RequestAborted)
+            .GetAwaiter().GetResult();
 
     public static async Task<(ActorContext? Actor, IAdminGovernanceWorkspace? Workspace, IResult? Error)>
         ResolveAdminWorkspaceAsync(

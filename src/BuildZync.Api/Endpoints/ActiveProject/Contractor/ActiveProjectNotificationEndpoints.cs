@@ -1,4 +1,4 @@
-using BuildZync.Application.Abstractions;
+﻿using BuildZync.Application.Abstractions;
 using BuildZync.Contracts.Modules.Communications;
 using BuildZync.Domain.Common;
 using BuildZync.Domain.Modules.Communications;

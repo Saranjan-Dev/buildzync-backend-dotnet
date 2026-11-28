@@ -1,4 +1,4 @@
-using BuildZync.Application.Abstractions;
+﻿using BuildZync.Application.Abstractions;
 using BuildZync.Application.TestSupport;
 using BuildZync.Contracts.Modules.PlanningQuality;
 using BuildZync.Domain.Common;
