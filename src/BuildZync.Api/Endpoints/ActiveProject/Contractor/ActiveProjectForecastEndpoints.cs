@@ -1,4 +1,4 @@
-﻿using BuildZync.Application.Abstractions;
+using BuildZync.Application.Abstractions;
 using BuildZync.Application.TestSupport;
 using BuildZync.Contracts.Modules.PlanningQuality;
 using BuildZync.Domain.Common;
@@ -162,7 +162,7 @@ public static class ActiveProjectForecastEndpoints
         Guid projectId,
         CancellationToken cancellationToken)
     {
-        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+        var gate = await SyntheticActorEndpointGate.ResolveActorAndProjectClientAsync(
             httpContext, actorFactory, services);
         if (gate.Error is not null)
             return (null, null, gate.Error);

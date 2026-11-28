@@ -3,7 +3,9 @@ using System.Reflection;
 using BuildZync.Api;
 using BuildZync.Api.Endpoints.ActiveProject;
 using BuildZync.Api.Endpoints.AdminGovernance;
+using BuildZync.Api.Endpoints.AiServices;
 using BuildZync.Api.Endpoints.Identity;
+using BuildZync.Api.Endpoints.Tender;
 using Microsoft.AspNetCore.Authentication;
 using BuildZync.Api.Authentication;
 using BuildZync.Application.Identity.Sessions;
@@ -16,7 +18,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 var builder = WebApplication.CreateBuilder(args);
 
 // OpenAPI document generation
-builder.Services.AddOpenApi();
+builder.Services.AddBuildZyncOpenApi();
 
 // Use managed machine-store signing keys when configured. If neither issuer nor key set
 // is supplied, protected routes receive a fail-closed authentication scheme. Partial
@@ -73,7 +75,7 @@ if (!string.IsNullOrEmpty(sessionSameSite)
 builder.Services.AddCors(options => options.AddPolicy("BuildZyncSessionBrowser", policy =>
 {
     if (sessionOrigins.Length > 0) policy.WithOrigins(sessionOrigins);
-    policy.AllowCredentials().WithMethods("GET", "POST", "DELETE", "OPTIONS")
+    policy.AllowCredentials().WithMethods("GET", "POST", "PATCH", "DELETE", "OPTIONS")
         .WithHeaders("Authorization", "Content-Type", "X-CSRF-Token");
 }));
 
@@ -127,13 +129,18 @@ if (app.Environment.IsDevelopment())
             "BuildZync API v1");
 
         options.RoutePrefix = "swagger";
+        options.EnablePersistAuthorization();
     });
 }
 
 // Existing endpoints
 app.MapBuildZyncHealth();
 app.MapGoogleAuthEndpoints();
+app.MapSharedIdentityAuthEndpoints();
 app.MapContractorAuthEndpoints();
+app.MapProjectOwnerAuthEndpoints();
+app.MapAdminAuthEndpoints();
+app.MapSiteSupervisorAuthEndpoints();
 app.MapBuildZyncSessionEndpoints();
 app.MapActiveProjectSkeletonEndpoints();
 app.MapActiveProjectReadEndpoints();
@@ -158,6 +165,9 @@ app.MapActiveProjectNotificationEndpoints();
 app.MapActiveProjectForecastEndpoints();
 app.MapAdminGovernanceSkeletonEndpoints();
 app.MapAdminGovernanceOperationalEndpoints();
+app.MapApprovedM2Handlers();
+app.MapM2TenderExtendedEndpoints();
+app.MapAdvisoryAndVaultEndpoints();
 
 if (!app.Environment.IsDevelopment())
 {

@@ -1,4 +1,4 @@
-﻿using BuildZync.Application.Abstractions;
+using BuildZync.Application.Abstractions;
 using BuildZync.Application.Features.Finance;
 using BuildZync.Contracts.Common;
 using BuildZync.Contracts.Modules.Finance;
@@ -455,7 +455,7 @@ public static class ActiveProjectClaimEndpoints
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
-        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+        var gate = await SyntheticActorEndpointGate.ResolveActorAndProjectClientAsync(
             httpContext, actorFactory, services);
         if (gate.Error is not null)
             return gate.Error;
@@ -494,7 +494,7 @@ public static class ActiveProjectClaimEndpoints
         Guid projectId,
         CancellationToken cancellationToken)
     {
-        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+        var gate = await SyntheticActorEndpointGate.ResolveActorAndProjectClientAsync(
             httpContext, actorFactory, services);
         if (gate.Error is not null)
             return (null, gate.Error);

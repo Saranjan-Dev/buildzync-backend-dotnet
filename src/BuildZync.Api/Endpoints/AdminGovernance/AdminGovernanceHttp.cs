@@ -6,14 +6,18 @@ using BuildZync.Api.Endpoints.ActiveProject;
 
 namespace BuildZync.Api.Endpoints.AdminGovernance;
 
-/// <summary>Shared Admin governance HTTP helpers (synthetic MFA until Dev1 session/MFA wiring).</summary>
+/// <summary>Shared Admin governance HTTP helpers (production JWT + MFA, or synthetic fixtures when enabled).</summary>
 internal static class AdminGovernanceHttp
 {
-    public static (ActorContext? Actor, IResult? Error) ResolveAdminActor(
+    public static async Task<(ActorContext? Actor, IResult? Error)> ResolveAdminActorAsync(
         HttpContext httpContext,
-        ISyntheticActorContextFactory actorFactory)
+        ISyntheticActorContextFactory actorFactory,
+        CancellationToken cancellationToken = default)
     {
-        var actorGate = SyntheticActorEndpointGate.ResolveActor(httpContext, actorFactory);
+        var actorGate = await SyntheticActorEndpointGate.ResolveActorAsync(
+            httpContext,
+            actorFactory,
+            cancellationToken);
         if (actorGate.Error is not null)
             return actorGate;
 
@@ -26,14 +30,18 @@ internal static class AdminGovernanceHttp
         return (actorGate.Actor, null);
     }
 
-    public static (ActorContext? Actor, IAdminGovernanceWorkspace? Workspace, IResult? Error)
-        ResolveAdminWorkspace(
+    public static async Task<(ActorContext? Actor, IAdminGovernanceWorkspace? Workspace, IResult? Error)>
+        ResolveAdminWorkspaceAsync(
             HttpContext httpContext,
             ISyntheticActorContextFactory actorFactory,
             IServiceProvider services,
-            bool requireWrite = false)
+            bool requireWrite = false,
+            CancellationToken cancellationToken = default)
     {
-        var actorGate = SyntheticActorEndpointGate.ResolveActor(httpContext, actorFactory);
+        var actorGate = await SyntheticActorEndpointGate.ResolveActorAsync(
+            httpContext,
+            actorFactory,
+            cancellationToken);
         if (actorGate.Error is not null)
             return (null, null, actorGate.Error);
 
@@ -54,7 +62,7 @@ internal static class AdminGovernanceHttp
                 {
                     title = "Service Unavailable",
                     status = StatusCodes.Status503ServiceUnavailable,
-                    detail = "Enable BuildZync:EnableSyntheticFixtures in Development/Testing."
+                    detail = "Register an Admin governance workspace adapter."
                 },
                 statusCode: StatusCodes.Status503ServiceUnavailable));
         }

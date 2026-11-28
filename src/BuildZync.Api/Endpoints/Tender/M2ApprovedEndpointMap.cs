@@ -1,11 +1,11 @@
 namespace BuildZync.Api.Endpoints.Tender;
 
 /// <summary>
-/// Route table for the approved handlers. The host does not call this type.
+/// Route table for the approved M2 Tender & Owner Project handlers.
 /// </summary>
 public static class M2ApprovedEndpointMap
 {
-    public static readonly bool MountedOnHost = false;
+    public static readonly bool MountedOnHost = true;
 
     public static IEndpointRouteBuilder MapApprovedM2Handlers(this IEndpointRouteBuilder endpoints)
     {

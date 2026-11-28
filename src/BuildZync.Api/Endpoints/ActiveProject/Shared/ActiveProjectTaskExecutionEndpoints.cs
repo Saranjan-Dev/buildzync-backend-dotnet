@@ -1,4 +1,4 @@
-﻿using BuildZync.Application.Abstractions;
+using BuildZync.Application.Abstractions;
 using BuildZync.Contracts.Modules.PlanningQuality;
 using BuildZync.Domain.Common;
 using BuildZync.Domain.Modules.PlanningQuality.Execution;
@@ -74,7 +74,7 @@ public static class ActiveProjectTaskExecutionEndpoints
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
-        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+        var gate = await SyntheticActorEndpointGate.ResolveActorAndProjectClientAsync(
             httpContext, actorFactory, services);
         if (gate.Error is not null)
             return gate.Error;
@@ -99,7 +99,7 @@ public static class ActiveProjectTaskExecutionEndpoints
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
-        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+        var gate = await SyntheticActorEndpointGate.ResolveActorAndProjectClientAsync(
             httpContext, actorFactory, services);
         if (gate.Error is not null)
             return gate.Error;
@@ -132,7 +132,7 @@ public static class ActiveProjectTaskExecutionEndpoints
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
-        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+        var gate = await SyntheticActorEndpointGate.ResolveActorAndProjectClientAsync(
             httpContext, actorFactory, services);
         if (gate.Error is not null)
             return gate.Error;
@@ -178,7 +178,7 @@ public static class ActiveProjectTaskExecutionEndpoints
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
-        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+        var gate = await SyntheticActorEndpointGate.ResolveActorAndProjectClientAsync(
             httpContext, actorFactory, services);
         if (gate.Error is not null)
             return gate.Error;
@@ -223,7 +223,7 @@ public static class ActiveProjectTaskExecutionEndpoints
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
-        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+        var gate = await SyntheticActorEndpointGate.ResolveActorAndProjectClientAsync(
             httpContext, actorFactory, services);
         if (gate.Error is not null)
             return gate.Error;
@@ -272,7 +272,7 @@ public static class ActiveProjectTaskExecutionEndpoints
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
-        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+        var gate = await SyntheticActorEndpointGate.ResolveActorAndProjectClientAsync(
             httpContext, actorFactory, services);
         if (gate.Error is not null)
             return gate.Error;

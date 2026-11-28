@@ -34,7 +34,7 @@ public sealed class M2SessionFailClosedTests
         var skip = live!.GetCustomAttribute<FactAttribute>()!.Skip;
         Assert.Contains(M2LiveBearerReadiness.NotRun, skip, StringComparison.Ordinal);
         Assert.False(SessionProductionGate.IssuanceApproved);
-        Assert.False(M2ApprovedEndpointMap.MountedOnHost);
+        Assert.True(M2ApprovedEndpointMap.MountedOnHost);
         Assert.False(M2CoreEndpoints.RoutesPublished);
     }
 
@@ -88,18 +88,18 @@ public sealed class M2SessionFailClosedTests
     }
 
     [Fact]
-    public void Checked_in_host_selects_unavailable_authentication_and_leaves_m2_unmapped()
+    public void Checked_in_host_selects_unavailable_authentication_by_default_and_mounts_approved_m2()
     {
         var program = SourceFile("src", "BuildZync.Api", "Program.cs");
         var absentBranch = program.IndexOf("AddAuthentication(\"BuildZyncUnavailable\")", StringComparison.Ordinal);
         var partialGuard = program.IndexOf("must be configured together", StringComparison.Ordinal);
         Assert.True(absentBranch > 0);
         Assert.True(partialGuard > absentBranch);
-        Assert.DoesNotContain("MapApprovedM2Handlers", program, StringComparison.Ordinal);
+        Assert.Contains("MapApprovedM2Handlers", program, StringComparison.Ordinal);
         Assert.DoesNotContain("MapM2CoreEndpoints", program, StringComparison.Ordinal);
 
         var map = SourceFile("src", "BuildZync.Api", "Endpoints", "Tender", "M2ApprovedEndpointMap.cs");
-        Assert.Contains("MountedOnHost = false", map, StringComparison.Ordinal);
+        Assert.Contains("MountedOnHost = true", map, StringComparison.Ordinal);
         Assert.Equal(6, CountOf(map, ".RequireAuthorization()"));
         var directory = map.IndexOf("MapGet(\"/v1/public/contractors\"", StringComparison.Ordinal);
         var nextRoute = map.IndexOf("MapGet(", directory + 1, StringComparison.Ordinal);

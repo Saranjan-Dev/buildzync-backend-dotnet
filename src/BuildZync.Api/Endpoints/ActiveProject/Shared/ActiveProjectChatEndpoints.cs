@@ -1,4 +1,4 @@
-﻿using BuildZync.Application.Abstractions;
+using BuildZync.Application.Abstractions;
 using BuildZync.Application.Features.Communications;
 using BuildZync.Contracts.Modules.Communications;
 using BuildZync.Domain.Common;
@@ -360,7 +360,7 @@ public static class ActiveProjectChatEndpoints
         Guid projectId,
         CancellationToken cancellationToken)
     {
-        var gate = SyntheticActorEndpointGate.ResolveActorAndProjectClient(
+        var gate = await SyntheticActorEndpointGate.ResolveActorAndProjectClientAsync(
             httpContext, actorFactory, services);
         if (gate.Error is not null)
             return (null, gate.Error);

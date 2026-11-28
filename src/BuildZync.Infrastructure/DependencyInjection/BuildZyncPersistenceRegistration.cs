@@ -1,3 +1,4 @@
+using BuildZync.Application.Abstractions;
 using BuildZync.Application.Features.CompanyVault;
 using BuildZync.Application.Features.OwnerAdvisory;
 using BuildZync.Application.Features.OwnerDrafts;
@@ -12,6 +13,8 @@ using BuildZync.Domain.Modules.Tender.PrivateInvitation;
 using BuildZync.Domain.Modules.Tender.Quotations;
 using BuildZync.Infrastructure.Identity;
 using BuildZync.Infrastructure.Persistence;
+using BuildZync.Infrastructure.Persistence.ActiveProject;
+using BuildZync.Infrastructure.Persistence.AdminGovernance;
 using BuildZync.Infrastructure.Persistence.CompanyVault;
 using BuildZync.Infrastructure.Persistence.OwnerAdvisory;
 using BuildZync.Infrastructure.Persistence.OwnerQuoteComparison;
@@ -64,6 +67,28 @@ public static class BuildZyncPersistenceRegistration
         services.AddScoped<ContractorRegistrationService>();
         services.AddScoped<EfGoogleOnboardingDirectory>();
         services.AddScoped<IOnboardingDirectory>(sp => sp.GetRequiredService<EfGoogleOnboardingDirectory>());
+
+        // Production ActiveProject & AdminGovernance EF Core PostgreSQL workspaces
+        services.AddScoped<IProductionActorResolver, EfProductionActorResolver>();
+        services.AddScoped<IActiveProjectReadClient, EfActiveProjectReadClient>();
+        services.AddScoped<ITaskPlanningReadClient, EfTaskPlanningReadClient>();
+        services.AddScoped<ITaskExecutionWorkspace, EfTaskExecutionWorkspace>();
+        services.AddScoped<IMilestoneExecutionWorkspace, EfMilestoneExecutionWorkspace>();
+        services.AddScoped<ITaskQualityIssueWorkspace, EfTaskQualityIssueWorkspace>();
+        services.AddScoped<IDailyReportWorkspace, EfDailyReportWorkspace>();
+        services.AddScoped<IAttendanceWorkspace, EfAttendanceWorkspace>();
+        services.AddScoped<IEvidenceMediaWorkspace, EfEvidenceMediaWorkspace>();
+        services.AddScoped<IOwnerPublishedEvidenceReadClient, EfOwnerPublishedEvidenceReadClient>();
+        services.AddScoped<IStaffingWorkspace, EfStaffingWorkspace>();
+        services.AddScoped<IForecastWorkspace, EfForecastWorkspace>();
+        services.AddScoped<IProcurementWorkspace, EfProcurementWorkspace>();
+        services.AddScoped<IVariationWorkspace, EfVariationWorkspace>();
+        services.AddScoped<IClaimWorkspace, EfClaimWorkspace>();
+        services.AddScoped<IPaymentProofWorkspace, EfPaymentProofWorkspace>();
+        services.AddScoped<IDocumentWorkspace, EfDocumentWorkspace>();
+        services.AddScoped<IChatWorkspace, EfChatWorkspace>();
+        services.AddScoped<IHandoverWorkspace, EfHandoverWorkspace>();
+        services.AddScoped<IAdminGovernanceWorkspace, EfAdminGovernanceWorkspace>();
         return services;
     }
 }
