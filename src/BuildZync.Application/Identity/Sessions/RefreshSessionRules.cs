@@ -131,6 +131,8 @@ public static class RefreshSessionRules
             ExpiresAt = successorExpiry,
             FamilyExpiresAt = session.FamilyExpiresAt,
             UserTokenVersion = session.UserTokenVersion,
+            MfaVerifiedAt = session.MfaVerifiedAt,
+            LastUsedAt = command.Now,
             ClientLabel = session.ClientLabel
         };
         if (!workspace.TryRotateAtomically(session, successor, command.Now))

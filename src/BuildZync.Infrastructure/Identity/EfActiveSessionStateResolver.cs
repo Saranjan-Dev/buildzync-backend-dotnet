@@ -24,6 +24,7 @@ public sealed class EfActiveSessionStateResolver(BuildZyncDbContext dbContext) :
         }
 
         var now = DateTimeOffset.UtcNow;
+        var adminMaxLifetime = SessionFamilyPolicy.For(AccountCategories.PlatformAdmin).AbsoluteLifetime;
         var familyIsActive = await dbContext.Set<AuthSession>()
             .AsNoTracking()
             .AnyAsync(session =>
@@ -37,7 +38,7 @@ public sealed class EfActiveSessionStateResolver(BuildZyncDbContext dbContext) :
                     || (user.MfaEnabled
                         && session.MfaVerifiedAt != null
                         && session.MfaVerifiedAt <= session.CreatedAt
-                        && session.CreatedAt - session.MfaVerifiedAt <= TimeSpan.FromMinutes(5))),
+                        && session.CreatedAt - session.MfaVerifiedAt <= adminMaxLifetime)),
                 cancellationToken);
 
         return familyIsActive ? new ActiveSessionState(user.AccountCategory) : null;

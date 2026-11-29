@@ -15,8 +15,6 @@ public sealed record IssueTenderInvitationsRequest(
     string? ClientSuppliedProjectId = null,
     string? ClientSuppliedOwnerUserId = null);
 
-public sealed record SubmitQuotationRequest(long ExpectedRowVersion, string? ClientOrganisationId = null);
-
 public sealed record ReviseQuotationRequest(string? ClientOrganisationId = null);
 
 /// <summary>
@@ -27,55 +25,41 @@ public static class M2TenderExtendedEndpoints
     public static IEndpointRouteBuilder MapM2TenderExtendedEndpoints(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        var routes = endpoints.MapGroup("").RequireCors("BuildZyncSessionBrowser");
 
-        endpoints.MapPost("/v1/owner/projects/{projectId}/invitations", IssueInvitations)
+        routes.MapPost("/v1/owner/projects/{projectId}/invitations", IssueInvitations)
             .RequireAuthorization()
-            .WithTags("Tender-Owner")
+            .WithTags("Owner - Tender & Agreements")
             .WithName("IssueOwnerProjectInvitations");
 
-        endpoints.MapGet("/v1/owner/projects/{projectId}/invitations", ListOwnerProjectInvitations)
+        routes.MapGet("/v1/owner/projects/{projectId}/invitations", ListOwnerProjectInvitations)
             .RequireAuthorization()
-            .WithTags("Tender-Owner")
+            .WithTags("Owner - Tender & Agreements")
             .WithName("ListOwnerProjectInvitations");
 
-        endpoints.MapGet("/v1/contractor/tenders", ListContractorTenders)
+        routes.MapPost("/v1/contractor/tenders/{invitationId}/quotations", CreateQuotation)
             .RequireAuthorization()
-            .WithTags("Tender-Contractor")
-            .WithName("ListContractorTenders");
-
-        endpoints.MapGet("/v1/contractor/tenders/{tenderId}", GetContractorTender)
-            .RequireAuthorization()
-            .WithTags("Tender-Contractor")
-            .WithName("GetContractorTender");
-
-        endpoints.MapPost("/v1/contractor/tenders/{invitationId}/quotations", CreateQuotation)
-            .RequireAuthorization()
-            .WithTags("Tender-Contractor")
+            .WithTags("Contractor - Tender & Agreements")
             .WithName("CreateContractorQuotation");
 
-        endpoints.MapPut("/v1/contractor/quotations/{quotationId}", ReplaceQuotationDraft)
+        routes.MapPut("/v1/contractor/quotations/{quotationId}", ReplaceQuotationDraft)
             .RequireAuthorization()
-            .WithTags("Tender-Contractor")
+            .WithTags("Contractor - Tender & Agreements")
             .WithName("ReplaceContractorQuotationDraft");
 
-        endpoints.MapPost("/v1/contractor/quotations/{quotationId}/submit", SubmitQuotation)
+        routes.MapPost("/v1/contractor/quotations/{quotationId}/revise", ReviseQuotation)
             .RequireAuthorization()
-            .WithTags("Tender-Contractor")
-            .WithName("SubmitContractorQuotation");
-
-        endpoints.MapPost("/v1/contractor/quotations/{quotationId}/revise", ReviseQuotation)
-            .RequireAuthorization()
-            .WithTags("Tender-Contractor")
+            .WithTags("Contractor - Tender & Agreements")
             .WithName("ReviseContractorQuotation");
 
-        endpoints.MapGet("/v1/contractor/quotations/{quotationId}", GetQuotation)
+        routes.MapGet("/v1/contractor/quotations/{quotationId}", GetQuotation)
             .RequireAuthorization()
-            .WithTags("Tender-Contractor")
+            .WithTags("Contractor - Tender & Agreements")
             .WithName("GetContractorQuotation");
 
-        endpoints.MapGet("/v1/contractor/tenders/{invitationId}/quotations", ListInvitationQuotations)
+        routes.MapGet("/v1/contractor/tenders/{invitationId}/quotations", ListInvitationQuotations)
             .RequireAuthorization()
-            .WithTags("Tender-Contractor")
+            .WithTags("Contractor - Tender & Agreements")
             .WithName("ListContractorInvitationQuotations");
 
         return endpoints;
@@ -124,33 +108,6 @@ public static class M2TenderExtendedEndpoints
         return Results.Ok(outcome.Invitations);
     }
 
-    private static async Task<IResult> ListContractorTenders(
-        HttpContext http,
-        [FromServices] PrivateInvitationApplicationService service,
-        CancellationToken ct)
-    {
-        var actor = await M2SessionActor.ResolveAsync(http, ct);
-        if (!actor.Authenticated) return Problem("unauthenticated", http.TraceIdentifier);
-
-        var outcome = await service.ListOwnAsync(actor.Actor, ct);
-        if (!outcome.Succeeded) return Problem(outcome.Failure, http.TraceIdentifier, outcome.Message);
-        return Results.Ok(outcome.Invitations);
-    }
-
-    private static async Task<IResult> GetContractorTender(
-        HttpContext http,
-        string tenderId,
-        [FromServices] PrivateInvitationApplicationService service,
-        CancellationToken ct)
-    {
-        var actor = await M2SessionActor.ResolveAsync(http, ct);
-        if (!actor.Authenticated) return Problem("unauthenticated", http.TraceIdentifier);
-
-        var outcome = await service.ReadOwnAsync(actor.Actor, tenderId, ct);
-        if (!outcome.Succeeded) return Problem(outcome.Failure, http.TraceIdentifier, outcome.Message);
-        return Results.Ok(outcome.Invitations?.FirstOrDefault());
-    }
-
     private static async Task<IResult> CreateQuotation(
         HttpContext http,
         string invitationId,
@@ -186,21 +143,6 @@ public static class M2TenderExtendedEndpoints
         var outcome = await service.ReplaceDraftAsync(actor.Actor, quotationId, request, rowVersion, ct);
         if (!outcome.Succeeded) return Problem(outcome.Failure, http.TraceIdentifier, outcome.Message);
         return Results.Ok(new { quotation = outcome.Quotation, lines = outcome.Lines });
-    }
-
-    private static async Task<IResult> SubmitQuotation(
-        HttpContext http,
-        string quotationId,
-        SubmitQuotationRequest request,
-        [FromServices] QuotationApplicationService service,
-        CancellationToken ct)
-    {
-        var actor = await M2SessionActor.ResolveAsync(http, ct);
-        if (!actor.Authenticated) return Problem("unauthenticated", http.TraceIdentifier);
-
-        var outcome = await service.SubmitAsync(actor.Actor, quotationId, request.ExpectedRowVersion, request.ClientOrganisationId, ct);
-        if (!outcome.Succeeded) return Problem(outcome.Failure, http.TraceIdentifier, outcome.Message);
-        return Results.Ok(outcome.Quotation);
     }
 
     private static async Task<IResult> ReviseQuotation(
