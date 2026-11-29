@@ -60,7 +60,10 @@ public static class AdminAuthEndpoints
 
         if (request.ClientClaimsMfaVerified || request.MfaVerified)
         {
-            return SessionEndpoints.Problem(StatusCodes.Status403Forbidden, "Authentication rejected", "Client-asserted MFA claims are never trusted.");
+            return SessionEndpoints.Problem(
+                StatusCodes.Status403Forbidden,
+                "MFA bypass rejected",
+                "Client-asserted MFA flags cannot bypass server-side verification.");
         }
 
         if (!await service.IsPlatformAdminEmailAsync(request.Email, cancellationToken))
@@ -87,7 +90,10 @@ public static class AdminAuthEndpoints
 
         if (request.ClientClaimsVerified)
         {
-            return SessionEndpoints.Problem(StatusCodes.Status403Forbidden, "MFA verification rejected", "Client-asserted verification claims are never trusted.");
+            return SessionEndpoints.Problem(
+                StatusCodes.Status403Forbidden,
+                "MFA bypass rejected",
+                "Client-asserted verification flags cannot bypass server-side verification.");
         }
 
         return await HandleMfaChallengeAsync(

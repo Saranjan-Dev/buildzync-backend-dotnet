@@ -37,6 +37,9 @@ public static class M2TenderExtendedEndpoints
             .WithTags("Owner - Tender & Agreements")
             .WithName("ListOwnerProjectInvitations");
 
+        // GET /v1/contractor/tenders, GET /v1/contractor/tenders/{tenderId}, and POST /v1/contractor/quotations/{quotationId}/submit
+        // are mapped in M2CoreEndpoints to avoid duplicate HTTP method/path registrations while preserving full document/ETag/audit behavior.
+
         routes.MapPost("/v1/contractor/tenders/{invitationId}/quotations", CreateQuotation)
             .RequireAuthorization()
             .WithTags("Contractor - Tender & Agreements")

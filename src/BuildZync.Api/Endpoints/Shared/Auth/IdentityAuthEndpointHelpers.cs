@@ -278,14 +278,17 @@ internal static class IdentityAuthEndpointHelpers
             return SessionEndpoints.Problem(StatusCodes.Status400BadRequest, "Invalid request", "Verification payload is required.");
         }
 
+        if (request.ClientClaimsVerified)
+        {
+            return SessionEndpoints.Problem(
+                StatusCodes.Status403Forbidden,
+                "MFA bypass rejected",
+                "Client-asserted verification flags cannot bypass server-side verification.");
+        }
+
         // Branch 1: Platform Admin MFA resend or challenge verification
         if (!string.IsNullOrWhiteSpace(request.ChallengeId))
         {
-            if (request.ClientClaimsVerified)
-            {
-                return SessionEndpoints.Problem(StatusCodes.Status403Forbidden, "MFA verification rejected", "Client-asserted verification claims are never trusted.");
-            }
-
             return await AdminAuthEndpoints.HandleMfaChallengeAsync(
                 context,
                 request,
@@ -349,12 +352,15 @@ internal static class IdentityAuthEndpointHelpers
             return SessionEndpoints.Problem(StatusCodes.Status400BadRequest, "Invalid request", "Sign-in payload is required.");
         }
 
-        // Platform Admin ALWAYS takes the server-side MFA challenge flow and NEVER gets a direct session
         if (request.ClientClaimsMfaVerified || request.MfaVerified)
         {
-            return SessionEndpoints.Problem(StatusCodes.Status403Forbidden, "Authentication rejected", "Client-asserted MFA claims are never trusted.");
+            return SessionEndpoints.Problem(
+                StatusCodes.Status403Forbidden,
+                "MFA bypass rejected",
+                "Client-asserted MFA flags cannot bypass server-side verification.");
         }
 
+        // Platform Admin ALWAYS takes the server-side MFA challenge flow and NEVER gets a direct session
         if (await service.IsPlatformAdminEmailAsync(request.Email, cancellationToken))
         {
             return await AdminAuthEndpoints.StartMfaChallengeAsync(request, service, cancellationToken);

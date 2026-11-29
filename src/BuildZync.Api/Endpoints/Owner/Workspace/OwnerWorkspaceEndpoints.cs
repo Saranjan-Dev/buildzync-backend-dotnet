@@ -28,6 +28,7 @@ public static class OwnerWorkspaceEndpoints
     {
         ArgumentNullException.ThrowIfNull(app);
 
+        // GET /v1/owner/projects is registered in M2CoreEndpoints to avoid route ambiguity and support both ?status=DRAFT and active project summaries.
         var owner = app.MapGroup("")
             .WithTags("Owner - Workspace");
 
@@ -56,6 +57,60 @@ public static class OwnerWorkspaceEndpoints
         return (resolved.Actor, null);
     }
 
+    internal static async Task<IResult> BuildOwnerProjectsResultAsync(
+        ActorContext actor,
+        BuildZyncDbContext db,
+        string? statusFilter,
+        CancellationToken ct)
+    {
+        var projects = await db.Projects.AsNoTracking()
+            .Where(p => p.OwnerUserId == actor.UserId)
+            .OrderByDescending(p => p.UpdatedAt)
+            .ToListAsync(ct);
+
+        if (!string.IsNullOrWhiteSpace(statusFilter))
+        {
+            projects = projects
+                .Where(p => string.Equals(p.Status, statusFilter.Trim(), StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+        var orgIds = projects.Where(p => p.AwardedContractorOrgId is not null).Select(p => p.AwardedContractorOrgId!).Distinct().ToArray();
+        var orgs = await db.Organisations.AsNoTracking().Where(o => orgIds.Contains(o.Id)).ToDictionaryAsync(o => o.Id, ct);
+        var projIds = projects.Select(p => p.Id).ToArray();
+        var tasks = await db.Set<ProjectTask>().AsNoTracking().Where(t => projIds.Contains(t.ProjectId) && t.PublishedToOwner).ToListAsync(ct);
+        var claims = await db.Set<MilestoneClaim>().AsNoTracking().Where(c => projIds.Contains(c.ProjectId)).ToListAsync(ct);
+
+        var items = projects.Select(p =>
+        {
+            Organisation? org = p.AwardedContractorOrgId is not null && orgs.TryGetValue(p.AwardedContractorOrgId, out var o) ? o : null;
+            var pubTasks = tasks.Where(t => t.ProjectId == p.Id).ToList();
+            var claimed = claims.Where(c => c.ProjectId == p.Id).Sum(c => c.TotalClaimedMinorUnits);
+            var reported = pubTasks.Count > 0 ? pubTasks.Average(t => (double)t.CompletionPct) : (p.Status == "COMPLETED" ? 100.0 : 0.0);
+            var accepted = pubTasks.Count > 0 ? pubTasks.Count(t => t.OwnerAccepted) * 100.0 / pubTasks.Count : (p.Status == "COMPLETED" ? 100.0 : 0.0);
+
+            return new
+            {
+                id = p.Id,
+                projectCode = p.ProjectCode,
+                title = p.Title,
+                district = p.District,
+                siteLocation = p.Location,
+                projectType = p.ProjectType,
+                status = p.Status,
+                contractorName = org?.TradingName ?? "Awaiting Award",
+                contractorGrade = org?.CidaGrade ?? "Pending",
+                contractAmountMinorUnits = p.ApprovedContractMinorUnits,
+                claimedAmountMinorUnits = claimed,
+                paidAmountMinorUnits = p.TotalPaidMinorUnits,
+                reportedProgress = Math.Round(reported, 1),
+                acceptedProgress = Math.Round(accepted, 1),
+                startDate = (p.StartDate ?? DateOnly.FromDateTime(p.CreatedAt.UtcDateTime)).ToString("yyyy-MM-dd"),
+                targetCompletionDate = (p.ExpectedCompletionDate ?? DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(8))).ToString("yyyy-MM-dd")
+            };
+        }).ToArray();
+
+        return Results.Ok(new { items });
+    }
     private static async Task<IResult> GetOwnerWorkspaceSnapshot(string projectId, HttpContext http, BuildZyncDbContext db, CancellationToken ct)
     {
         var (actor, error) = await ResolveOwnerAsync(http, ct);

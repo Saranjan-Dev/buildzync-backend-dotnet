@@ -700,6 +700,10 @@ public sealed class FullSurfacePostgresE2eTests(ITestOutputHelper output)
             new GoogleExchangeRequest(gAttemptId, gState, "FlutterOwner", new GoogleProofDto(IdToken: "unconfigured-dummy")));
         await ProbeAsync("POST /v1/auth/google/onboarding/complete", HttpMethod.Post, anon, "/v1/auth/google/onboarding/complete", records,
             new GoogleCompleteOnboardingRequest("unconfigured-dummy-ticket", "Google User", District: "Colombo", ClientPlatform: "FlutterOwner", UserCategory: AccountCategories.ProjectOwner));
+        await ProbeAsync("POST /v1/me/linked-identities/google/attempts", HttpMethod.Post, owner, "/v1/me/linked-identities/google/attempts", records,
+            new GoogleLinkAttemptRequest("FlutterOwner", CurrentPassword: "SweepPass#2026!"));
+        await ProbeAsync("POST /v1/me/linked-identities/google/complete", HttpMethod.Post, owner, "/v1/me/linked-identities/google/complete", records,
+            new GoogleLinkCompleteRequest(gAttemptId, gState, "FlutterOwner", new GoogleProofDto(IdToken: "unconfigured-dummy")));
 
         // =========================================================================
         // 3. CONTRACTOR COMPANY, PORTFOLIO, VERIFICATION & VAULT (19)

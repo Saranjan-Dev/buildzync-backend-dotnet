@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using BuildZync.Api.Endpoints.Tender;
+using BuildZync.Application.Features.OwnerAdvisory;
 using BuildZync.Application.Features.TenderApi;
 using BuildZync.Application.Identity;
 using BuildZync.Contracts;
@@ -47,6 +48,8 @@ public sealed record OwnerAmendmentRequest(
     string? Reason = null);
 
 public sealed record AnalyseBoqRiskRequest(string? UntrustedText = null);
+
+public sealed record CompareQuotationsAiRequest(IReadOnlyList<string>? QuotationVersionIds = null);
 
 public sealed record ExplainAgreementRequest(int? ExpectedVersion = null, string? Locale = null);
 
@@ -412,6 +415,7 @@ public static class AgreementLifecycleEndpoints
         string projectId,
         HttpContext http,
         BuildZyncDbContext db,
+        IAdvisoryModelProvider? provider,
         CancellationToken cancellationToken)
     {
         var resolved = await M2SessionActor.ResolveAsync(http, cancellationToken);
@@ -424,9 +428,24 @@ public static class AgreementLifecycleEndpoints
             return Problem(404, "not-found", "Project not found.", http.TraceIdentifier);
         }
 
-        var quotes = await db.Set<Quotation>().AsNoTracking()
+        var req = await ReadJsonAsync<CompareQuotationsAiRequest>(http.Request, cancellationToken);
+        var allSubmitted = await db.Set<Quotation>().AsNoTracking()
             .Where(q => q.ProjectId == projectId && q.Status == Domain.Modules.Tender.Quotations.QuotationStatuses.Submitted)
             .ToListAsync(cancellationToken);
+        var quotes = allSubmitted
+            .GroupBy(q => q.TenderInvitationId)
+            .Select(g => g.OrderByDescending(q => q.VersionNo).ThenByDescending(q => q.SubmittedAt).First())
+            .ToList();
+        if (req?.QuotationVersionIds is { Count: > 0 })
+        {
+            var requestedIds = req.QuotationVersionIds.Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet(StringComparer.Ordinal);
+            quotes = quotes.Where(q => requestedIds.Contains(q.Id)).ToList();
+            if (quotes.Count != requestedIds.Count)
+            {
+                return Problem(404, "not-found", "One or more requested quotation versions are not latest submitted versions for this project.", http.TraceIdentifier);
+            }
+        }
+
         var qIds = quotes.Select(q => q.Id).ToArray();
         var lines = qIds.Length == 0
             ? new List<QuotationLineItem>()
@@ -438,6 +457,9 @@ public static class AgreementLifecycleEndpoints
         {
             return Problem(400, advisory.Failure ?? "unavailable", advisory.Message, http.TraceIdentifier);
         }
+
+        var (providerState, providerError) = await ProbeProviderAsync(provider, M3AdvisoryFeatures.QuotationComparison, http.TraceIdentifier, cancellationToken);
+        if (providerError is not null) return providerError;
 
         var pricedFacts = advisory.Value.Facts.Where(f => f.AmountMinorUnits is > 0).OrderBy(f => f.AmountMinorUnits!.Value).ToArray();
         var lowest = pricedFacts.FirstOrDefault();
@@ -452,7 +474,7 @@ public static class AgreementLifecycleEndpoints
         return Results.Ok(new
         {
             advisory.Value.Feature,
-            advisory.Value.ProviderState,
+            ProviderState = providerState,
             advisory.Value.SelectsContractor,
             advisory.Value.InventsPrices,
             advisory.Value.Facts,
@@ -470,6 +492,7 @@ public static class AgreementLifecycleEndpoints
         string quotationId,
         HttpContext http,
         BuildZyncDbContext db,
+        IAdvisoryModelProvider? provider,
         CancellationToken cancellationToken)
     {
         var resolved = await M2SessionActor.ResolveAsync(http, cancellationToken);
@@ -506,6 +529,9 @@ public static class AgreementLifecycleEndpoints
             return Problem(400, advisory.Failure ?? "unavailable", advisory.Message, http.TraceIdentifier);
         }
 
+        var (providerState, providerError) = await ProbeProviderAsync(provider, M3AdvisoryFeatures.BoqRisk, http.TraceIdentifier, cancellationToken);
+        if (providerError is not null) return providerError;
+
         var unpricedCount = lines.Count(l => l.AmountMinorUnits is null);
         var completeness = lines.Count == 0 ? 50 : Math.Clamp((int)Math.Round(((lines.Count - unpricedCount) * 100.0) / lines.Count), 0, 100);
         var riskLevel = unpricedCount > 0 ? "high" : (advisory.Value.Findings.Count > 1 ? "medium" : "low");
@@ -513,7 +539,7 @@ public static class AgreementLifecycleEndpoints
         return Results.Ok(new
         {
             advisory.Value.Feature,
-            advisory.Value.ProviderState,
+            ProviderState = providerState,
             advisory.Value.MutatesQuotation,
             advisory.Value.ClaimsCompliance,
             advisory.Value.Findings,
@@ -535,6 +561,7 @@ public static class AgreementLifecycleEndpoints
         HttpContext http,
         EfAgreementLifecycleService service,
         BuildZyncDbContext db,
+        IAdvisoryModelProvider? provider,
         CancellationToken cancellationToken)
     {
         var resolved = await M2SessionActor.ResolveAsync(http, cancellationToken);
@@ -552,10 +579,13 @@ public static class AgreementLifecycleEndpoints
             return Problem(412, explained.Failure ?? "stale-version", explained.Message, http.TraceIdentifier);
         }
 
+        var (providerState, providerError) = await ProbeProviderAsync(provider, M3AdvisoryFeatures.AgreementExplanation, http.TraceIdentifier, cancellationToken);
+        if (providerError is not null) return providerError;
+
         return Results.Ok(new
         {
             explained.Value.Feature,
-            explained.Value.ProviderState,
+            ProviderState = providerState,
             explained.Value.AgreementId,
             explained.Value.Version,
             explained.Value.Summary,
@@ -589,6 +619,35 @@ public static class AgreementLifecycleEndpoints
             language = req?.Locale ?? "en",
             agreementRevision = explained.Value.Version
         });
+    }
+
+    private static async Task<(string State, IResult? Error)> ProbeProviderAsync(
+        IAdvisoryModelProvider? provider,
+        string featureCode,
+        string traceId,
+        CancellationToken cancellationToken)
+    {
+        if (provider is null) return (M3AdvisoryRules.ProviderUnconfigured, null);
+        try
+        {
+            var result = await provider.CompleteAsync(featureCode, cancellationToken);
+            return result.Status switch
+            {
+                AdvisoryProviderStatus.Unavailable => (M3AdvisoryRules.ProviderUnconfigured, null),
+                AdvisoryProviderStatus.Completed when AdvisoryNarrative.TryRead(result.StructuredJson, out _) => ("completed", null),
+                AdvisoryProviderStatus.TimedOut => (M3AdvisoryRules.ProviderUnconfigured, Problem(503, "provider-timeout", "The advisory provider timed out.", traceId)),
+                AdvisoryProviderStatus.Failed => (M3AdvisoryRules.ProviderUnconfigured, Problem(503, "provider-failed", "The advisory provider could not be used.", traceId)),
+                _ => (M3AdvisoryRules.ProviderUnconfigured, Problem(400, "malformed-output", "The advisory provider returned malformed output.", traceId))
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return (M3AdvisoryRules.ProviderUnconfigured, Problem(503, "provider-failed", "The advisory provider could not be used.", traceId));
+        }
     }
 
     private static async Task<IResult> MapOutcomeAsync(
@@ -761,7 +820,8 @@ public static class AgreementLifecycleEndpoints
                 AgreementLifecycleFailures.DuplicateSelection
                     or AgreementLifecycleFailures.NotSubmitted
                     or AgreementLifecycleFailures.OneSided
-                    or AgreementLifecycleFailures.AlreadyActive => 409,
+                    or AgreementLifecycleFailures.AlreadyActive
+                    or "invalid-transition" => 409,
                 _ => 400
             };
             return Problem(status, outcome.Failure ?? "unavailable", outcome.Message, traceId);

@@ -210,4 +210,20 @@ public static class SecretDigest
         var b = Encoding.UTF8.GetBytes(right);
         return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
     }
+
+    public static bool MatchesSecretOrSha256Hex(string expected, string? presented)
+    {
+        if (presented is null)
+        {
+            return false;
+        }
+
+        if (FixedEquals(expected, presented))
+        {
+            return true;
+        }
+
+        var presentedUpperHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(presented)));
+        return FixedEquals(expected, presentedUpperHash);
+    }
 }
