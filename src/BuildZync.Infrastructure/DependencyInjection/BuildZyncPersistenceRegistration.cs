@@ -25,6 +25,7 @@ using BuildZync.Infrastructure.Persistence.OwnerQuoteComparison;
 using BuildZync.Infrastructure.Persistence.OwnerDrafts;
 using BuildZync.Infrastructure.Persistence.PrivateInvitations;
 using BuildZync.Infrastructure.Persistence.Quotations;
+using BuildZync.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -99,6 +100,7 @@ public static class BuildZyncPersistenceRegistration
         services.AddScoped<IAdminGovernanceWorkspace, EfAdminGovernanceWorkspace>();
         services.AddScoped<ITrilingualAiStore, EfTrilingualAiStore>();
         services.AddScoped<ITrilingualFieldAndChatAiService, TrilingualFieldAndChatAiService>();
+        services.AddSingleton<IObjectStorageProvider, UnconfiguredObjectStorageProvider>();
         return services;
     }
 }

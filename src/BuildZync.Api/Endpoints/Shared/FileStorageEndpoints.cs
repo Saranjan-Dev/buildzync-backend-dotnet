@@ -430,7 +430,6 @@ public static partial class FileStorageEndpoints
         {
             return actor.Role != ActorRole.PlatformAdmin || actor.MfaVerified;
         }
-
         if (actor.Role == ActorRole.PlatformAdmin)
         {
             return actor.MfaVerified && (asset.AccessClass is "VerificationEvidence" or "AdminReview"

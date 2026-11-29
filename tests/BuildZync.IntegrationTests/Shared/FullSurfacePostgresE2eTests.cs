@@ -1631,7 +1631,6 @@ public sealed class FullSurfacePostgresE2eTests(ITestOutputHelper output)
         await ProbeAsync("POST /v1/owner/projects/{projectId}/chat/formalize", HttpMethod.Post, owner,
             $"/v1/owner/projects/{projGuid}/chat/formalize", records,
             new { draftText = "checking if roof tiles arrived", targetLocale = "en" });
-
         var convRes = await ProbeAsync("POST /v1/projects/{projectId:guid}/conversations", HttpMethod.Post, pm, $"/v1/projects/{projGuid}/conversations", records, new ChatOpenThreadRequest("ContractorTeam"));
         var convGuid = TryGetGuid(convRes.Json, "threadId") ?? th1Guid;
         await ProbeAsync("GET /v1/projects/{projectId:guid}/conversations", HttpMethod.Get, pm, $"/v1/projects/{projGuid}/conversations", records);

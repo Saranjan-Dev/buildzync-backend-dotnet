@@ -14,6 +14,7 @@ using BuildZync.Infrastructure.Ai.Providers;
 using BuildZync.Application.Identity.Sessions;
 using Microsoft.AspNetCore.Authentication;
 using BuildZync.Api.Authentication;
+using BuildZync.Api.OpenApi;
 using BuildZync.Infrastructure.Identity;
 using BuildZync.Application.DependencyInjection;
 using BuildZync.Infrastructure.DependencyInjection;
@@ -166,17 +167,7 @@ await BuildZyncPlatformSeeder.SeedIfDevelopmentAsync(
 // OpenAPI + Swagger UI: Development only
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
-
-    app.UseSwaggerUI(options =>
-    {
-        options.SwaggerEndpoint(
-            "/openapi/v1.json",
-            "BuildZync API v1");
-
-        options.RoutePrefix = "swagger";
-        options.EnablePersistAuthorization();
-    });
+    app.UseBuildZyncSwaggerUi();
 }
 
 // Infrastructure, Object Storage & Health
