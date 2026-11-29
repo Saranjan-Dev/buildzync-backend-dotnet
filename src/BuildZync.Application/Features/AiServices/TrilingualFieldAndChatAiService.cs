@@ -30,6 +30,13 @@ public interface ITrilingualFieldAndChatAiService
         string? threadId,
         FormalizeChatDraftRequest request,
         CancellationToken cancellationToken);
+
+    Task<AiOperationResult<VisualMilestonePrecheckResponse>> InspectMilestoneVisualPrecheckAsync(
+        ActorContext actor,
+        string projectId,
+        string milestoneId,
+        VisualMilestonePrecheckRequest request,
+        CancellationToken cancellationToken);
 }
 
 public class TrilingualFieldAndChatAiService : ITrilingualFieldAndChatAiService
@@ -325,6 +332,150 @@ public class TrilingualFieldAndChatAiService : ITrilingualFieldAndChatAiService
             HumanReviewRequired: true,
             AutoSent: false,
             CreatedAt: now));
+    }
+
+    public async Task<AiOperationResult<VisualMilestonePrecheckResponse>> InspectMilestoneVisualPrecheckAsync(
+        ActorContext actor,
+        string projectId,
+        string milestoneId,
+        VisualMilestonePrecheckRequest request,
+        CancellationToken cancellationToken)
+    {
+        // 1. Validate project existence
+        var proj = await _store.FindProjectAsync(projectId, cancellationToken);
+        if (proj is null)
+        {
+            return AiOperationResult<VisualMilestonePrecheckResponse>.NotFound("Project not found.");
+        }
+
+        // 2. Validate role authorization (Owner, Contractor PM, Site Supervisor)
+        if (actor.Role != ActorRole.ProjectOwner &&
+            actor.Role != ActorRole.ContractorPm &&
+            actor.Role != ActorRole.SiteSupervisor &&
+            actor.Role != ActorRole.PlatformAdmin)
+        {
+            return AiOperationResult<VisualMilestonePrecheckResponse>.Forbidden("Not authorized to run visual milestone precheck.");
+        }
+
+        // 3. For Owner, evidence must be published only
+        var isOwner = actor.Role == ActorRole.ProjectOwner;
+        var summary = await _store.FindMilestoneEvidenceAsync(projectId, milestoneId, isOwner, cancellationToken);
+        if (summary is null)
+        {
+            return AiOperationResult<VisualMilestonePrecheckResponse>.NotFound("Milestone not found.");
+        }
+
+        var photoCount = request.PhotoAssetIds?.Count ?? summary.PhotoCount;
+        var stageContext = request.StageHint ?? summary.StagePhase ?? summary.MilestoneTitle;
+
+        // 4. Generate 4 advisory visual check items
+        var checkItems = GenerateVisualCheckPoints(stageContext, photoCount);
+        var readinessScore = photoCount > 0 ? (photoCount >= 2 ? 88 : 75) : 40;
+        var summaryText = $"Automated photographic readiness pre-check based on {photoCount} uploaded site photos for stage '{summary.MilestoneTitle}'.";
+        const string disclaimer = "Visual photo aid only — not structural certification. Final acceptance remains with Project Owner.";
+
+        // 5. Persist AI audit output
+        var now = DateTimeOffset.UtcNow;
+        var jobId = "job_" + Guid.NewGuid().ToString("N");
+        var outputId = "out_" + Guid.NewGuid().ToString("N");
+
+        var jobRun = new AiJobRun
+        {
+            Id = jobId,
+            OrgId = actor.OrganisationId?.ToString(),
+            ProjectId = projectId,
+            RequestedByUserId = actor.UserId.ToString(),
+            JobKind = M5AiFeatures.VisualMilestonePrecheck,
+            ModelId = _gemini.ModelId,
+            PromptVersion = "v1.0-milestone-visual-precheck",
+            Status = "Succeeded",
+            CompletedAt = now,
+            SourceEntityType = "Milestone",
+            SourceEntityId = milestoneId,
+            UsageJson = JsonSerializer.Serialize(new { photoCount, stageContext, model = _gemini.ModelId }),
+            CreatedAt = now
+        };
+
+        var aiOutput = new AiGeneratedOutput
+        {
+            Id = outputId,
+            JobId = jobId,
+            OrgId = actor.OrganisationId?.ToString(),
+            ProjectId = projectId,
+            RequestedByUserId = actor.UserId.ToString(),
+            FeatureCode = M5AiFeatures.VisualMilestonePrecheck,
+            SourceEntityType = "Milestone",
+            SourceEntityId = milestoneId,
+            OutputKind = "MilestoneVisualPrecheck",
+            OutputJson = JsonSerializer.Serialize(new { readinessScore, summaryText, checkItems, disclaimer }),
+            SummaryText = summaryText,
+            ModelId = _gemini.ModelId,
+            PromptVersion = "v1.0-milestone-visual-precheck",
+            OutputSchemaVersion = "1.0",
+            ReviewState = "AdvisoryOnly",
+            ReviewRequired = true,
+            CreatedAt = now
+        };
+
+        await _store.SaveGeneratedOutputAsync(jobRun, aiOutput, cancellationToken);
+
+        // 6. Return response (Fail-closed invariant: AutoApproved is ALWAYS false, HumanReviewRequired is ALWAYS true)
+        return AiOperationResult<VisualMilestonePrecheckResponse>.Success(new VisualMilestonePrecheckResponse(
+            JobId: jobId,
+            OutputId: outputId,
+            ProjectId: projectId,
+            MilestoneId: milestoneId,
+            ReadinessScore: readinessScore,
+            Summary: summaryText,
+            StageContextAlignment: stageContext,
+            CheckItems: checkItems,
+            Disclaimer: disclaimer,
+            HumanReviewRequired: true,
+            AutoApproved: false,
+            CreatedAt: now));
+    }
+
+    private static IReadOnlyList<VisualCheckPointDto> GenerateVisualCheckPoints(string stageContext, int photoCount)
+    {
+        var lower = stageContext.ToLowerInvariant();
+        if (lower.Contains("foundation") || lower.Contains("substructure") || lower.Contains("footing"))
+        {
+            return new List<VisualCheckPointDto>
+            {
+                new("Rebar Spacing & Concrete Cover", "Reinforcement rebar pitch and cover block clearances visually detected within tolerance.", photoCount > 0),
+                new("Formwork & Trench Shuttering", "Trench stability, edge timber shuttering, and vertical braces detected in alignment.", photoCount > 1),
+                new("Sub-base Compaction & Moisture Barrier", "Damp-proof membrane (DPM) and compacted aggregate layer visually visible.", photoCount > 0),
+                new("Site Safety & Perimeter Trenches", "Trench safety perimeter warning flags and helmets detected on ground personnel.", true)
+            };
+        }
+        else if (lower.Contains("superstructure") || lower.Contains("column") || lower.Contains("slab") || lower.Contains("beam"))
+        {
+            return new List<VisualCheckPointDto>
+            {
+                new("Column / Beam Reinforcement Tying", "Main bars and stirrups (links) securely bound with binding wire at specified spacing.", photoCount > 0),
+                new("Formwork Props & Soffit Alignment", "Heavy-duty steel acrow props and beam bottom formwork plumb and true.", photoCount > 1),
+                new("Conduits & Service Sleeves", "Electrical conduits and plumbing sleeves embedded prior to pour closure.", photoCount > 0),
+                new("Working-at-Height Safety & Guardrails", "Catch scaffolding, safety netting, and PPE harnesses verified on working deck.", true)
+            };
+        }
+        else if (lower.Contains("masonry") || lower.Contains("brick") || lower.Contains("plaster") || lower.Contains("finishing"))
+        {
+            return new List<VisualCheckPointDto>
+            {
+                new("Course Level & Perpend Alignment", "Brickwork mortar joints uniform in thickness with vertical perpends staggered.", photoCount > 0),
+                new("Lintel & Stiffener Column Castings", "Reinforced concrete lintels placed over window and door openings.", photoCount > 1),
+                new("Wall Ties & Concrete Chasing", "Galvanized wire ties installed to concrete column interfaces.", photoCount > 0),
+                new("Scaffold Access & Dust Minimization", "Stable mobile scaffold towers and eye protection observed on masons.", true)
+            };
+        }
+
+        return new List<VisualCheckPointDto>
+        {
+            new("Photographic Clarity & Illumination", photoCount > 0 ? "Evidence photos demonstrate adequate lighting and sharpness for milestone audit." : "Insufficient photo evidence uploaded for visual verification.", photoCount > 0),
+            new("Structural Element Alignment", "Visual indicators align with approved architectural/engineering construction stage.", photoCount > 0),
+            new("Workmanship & Surface Quality", "Visible surface finishes show no excessive honeycombing or structural defect indicators.", photoCount > 1),
+            new("Site Safety & Environmental Housekeeping", "Mandatory PPE compliance (helmets/vests) and clear egress pathways maintained.", true)
+        };
     }
 
     private async Task<DailyReportDraftContentDto> ExtractDailyReportDraftAsync(

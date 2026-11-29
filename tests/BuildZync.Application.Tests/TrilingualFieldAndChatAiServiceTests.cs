@@ -2,6 +2,7 @@ using BuildZync.Application.Features.AiServices;
 using BuildZync.Contracts.Modules.AiServices;
 using BuildZync.Domain.Common;
 using BuildZync.Domain.Modules.Administration;
+using BuildZync.Domain.Modules.Advisory;
 using BuildZync.Domain.Modules.Projects;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -148,6 +149,42 @@ public class TrilingualFieldAndChatAiServiceTests
         Assert.Equal(req.DraftText, resp.OriginalDraft);
     }
 
+    [Fact]
+    public async Task Visual_milestone_precheck_returns_four_advisory_checks_and_never_auto_approves()
+    {
+        var req = new VisualMilestonePrecheckRequest(
+            StageHint: "Foundation & Earthworks",
+            PhotoAssetIds: new() { "photo_01", "photo_02" });
+
+        var result = await _service.InspectMilestoneVisualPrecheckAsync(
+            _projectOwner, _projectId, "ms-01-foundation", req, CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+        var resp = result.Value!;
+        Assert.Equal(_projectId, resp.ProjectId);
+        Assert.Equal("ms-01-foundation", resp.MilestoneId);
+        Assert.False(resp.AutoApproved, "M5-12 invariant: AI visual pre-check must NEVER auto-approve milestones");
+        Assert.True(resp.HumanReviewRequired);
+        Assert.Contains("Visual photo aid only", resp.Disclaimer);
+        Assert.Contains("not structural certification", resp.Disclaimer);
+        Assert.Equal(4, resp.CheckItems.Count);
+        Assert.True(resp.ReadinessScore > 0);
+        Assert.Contains(_store.JobRuns, j => j.JobKind == M5AiFeatures.VisualMilestonePrecheck);
+    }
+
+    [Fact]
+    public async Task Visual_milestone_precheck_rejects_unauthorized_role()
+    {
+        var unauthorized = new ActorContext(Guid.NewGuid(), (ActorRole)99, null, Array.Empty<Guid>(), false);
+        var req = new VisualMilestonePrecheckRequest();
+
+        var result = await _service.InspectMilestoneVisualPrecheckAsync(
+            unauthorized, _projectId, "ms-01-foundation", req, CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("forbidden", result.FailureCode);
+    }
+
     private sealed class InMemoryTrilingualAiStore : ITrilingualAiStore
     {
         private readonly Dictionary<string, Project> _projects = new();
@@ -163,6 +200,16 @@ public class TrilingualFieldAndChatAiServiceTests
 
         public Task<string?> FindChatMessageBodyAsync(Guid messageId, CancellationToken cancellationToken) =>
             Task.FromResult(_chatMessages.GetValueOrDefault(messageId));
+
+        public Task<MilestoneEvidenceSummary?> FindMilestoneEvidenceAsync(string projectId, string milestoneId, bool publishedOnly, CancellationToken cancellationToken)
+        {
+            return Task.FromResult<MilestoneEvidenceSummary?>(new MilestoneEvidenceSummary(
+                MilestoneId: milestoneId,
+                MilestoneTitle: "Foundation & Earthworks",
+                StagePhase: "Substructure",
+                PhotoCount: 3,
+                PhotoAssetIds: new[] { "asset_photo_01", "asset_photo_02", "asset_photo_03" }));
+        }
 
         public Task SaveVoiceTranscriptAsync(AiJobRun job, AiVoiceTranscript transcript, CancellationToken cancellationToken)
         {

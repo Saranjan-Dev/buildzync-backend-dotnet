@@ -54,6 +54,22 @@ public static class TrilingualAiEndpoints
             .WithTags("Owner - AI 10 Chat Formalization")
             .WithSummary("AI 10: Owner mobile parity formalization endpoint.");
 
+        // AI 11: Visual Milestone Pre-Check
+        app.MapPost("/v1/owner/projects/{projectId}/milestones/{milestoneId}/ai/visual-precheck", VisualMilestonePrecheck)
+            .WithName("OwnerVisualMilestonePrecheck")
+            .WithTags("Owner - AI 11 Visual Milestone Precheck")
+            .WithSummary("AI 11: Owner visual milestone pre-check on published evidence (advisory only, never auto-approves).");
+
+        app.MapPost("/v1/contractor/projects/{projectId}/milestones/{milestoneId}/ai/visual-precheck", VisualMilestonePrecheck)
+            .WithName("ContractorVisualMilestonePrecheck")
+            .WithTags("Contractor - AI 11 Visual Milestone Precheck")
+            .WithSummary("AI 11: Contractor PM visual milestone pre-check before publication.");
+
+        app.MapPost("/v1/projects/{projectId}/milestones/{milestoneId}/ai/visual-precheck", VisualMilestonePrecheck)
+            .WithName("ProjectVisualMilestonePrecheck")
+            .WithTags("Active Project - AI 11 Visual Milestone Precheck")
+            .WithSummary("AI 11: Shared project member visual milestone pre-check.");
+
         return app;
     }
 
@@ -177,6 +193,32 @@ public static class TrilingualAiEndpoints
         }
 
         var result = await aiService.FormalizeChatDraftAsync(actor, projectId, threadId, req, cancellationToken);
+        if (!result.Succeeded)
+        {
+            return MapAiFailure(result.FailureCode, result.ErrorMessage);
+        }
+
+        return Results.Ok(result.Value);
+    }
+
+    private static async Task<IResult> VisualMilestonePrecheck(
+        string projectId,
+        string milestoneId,
+        HttpContext http,
+        ITrilingualFieldAndChatAiService aiService,
+        ISyntheticActorContextFactory actorFactory,
+        CancellationToken cancellationToken)
+    {
+        var (actor, error) = await ResolveActorAsync(http, actorFactory, cancellationToken);
+        if (actor is null)
+        {
+            return error ?? Results.Unauthorized();
+        }
+
+        var (req, _) = await ActiveProjectHttpHelpers.ReadJsonAsync<VisualMilestonePrecheckRequest>(http.Request, cancellationToken);
+        req ??= new VisualMilestonePrecheckRequest();
+
+        var result = await aiService.InspectMilestoneVisualPrecheckAsync(actor, projectId, milestoneId, req, cancellationToken);
         if (!result.Succeeded)
         {
             return MapAiFailure(result.FailureCode, result.ErrorMessage);

@@ -168,6 +168,56 @@ public sealed class TrilingualAiIntegrationTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Owner_visual_milestone_precheck_returns_four_checks_and_never_auto_approves()
+    {
+        await using var factory = CreateFixtureHost();
+        using var client = CreateClient(factory);
+        AddActor(client, SyntheticFixtureIds.OwnerUserId);
+
+        var payload = new VisualMilestonePrecheckRequest(
+            StageHint: "Foundation & Earthworks",
+            PhotoAssetIds: new() { "photo_1", "photo_2" });
+
+        using var response = await client.PostAsJsonAsync(
+            $"/v1/owner/projects/{SyntheticFixtureIds.ProjectId}/milestones/{SyntheticFixtureIds.FoundationMilestoneId}/ai/visual-precheck",
+            payload);
+
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, body);
+
+        var result = JsonSerializer.Deserialize<VisualMilestonePrecheckResponse>(body, JsonOptions);
+        Assert.NotNull(result);
+        Assert.False(result.AutoApproved, "M5-12 invariant: AI pre-check must NEVER auto-sign off or accept milestone.");
+        Assert.True(result.HumanReviewRequired);
+        Assert.Equal(4, result.CheckItems.Count);
+        Assert.Contains("Visual photo aid only", result.Disclaimer);
+        Assert.Contains("not structural certification", result.Disclaimer);
+        Assert.True(result.ReadinessScore > 0);
+    }
+
+    [Fact]
+    public async Task Contractor_visual_milestone_precheck_returns_valid_assessment()
+    {
+        await using var factory = CreateFixtureHost();
+        using var client = CreateClient(factory);
+        AddActor(client, SyntheticFixtureIds.ContractorPmUserId);
+
+        var payload = new VisualMilestonePrecheckRequest();
+
+        using var response = await client.PostAsJsonAsync(
+            $"/v1/contractor/projects/{SyntheticFixtureIds.ProjectId}/milestones/{SyntheticFixtureIds.FoundationMilestoneId}/ai/visual-precheck",
+            payload);
+
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, body);
+
+        var result = JsonSerializer.Deserialize<VisualMilestonePrecheckResponse>(body, JsonOptions);
+        Assert.NotNull(result);
+        Assert.False(result.AutoApproved);
+        Assert.Equal(4, result.CheckItems.Count);
+    }
+
     private static void AddActor(HttpClient client, Guid userId) =>
         client.DefaultRequestHeaders.Add(
             ActiveProjectReadEndpoints.SyntheticUserIdHeader,

@@ -73,3 +73,26 @@ public sealed record FormalizeChatDraftResponse(
     bool HumanReviewRequired,
     bool AutoSent,
     DateTimeOffset CreatedAt);
+
+public sealed record VisualMilestonePrecheckRequest(
+    string? StageHint = null,
+    List<string>? PhotoAssetIds = null);
+
+public sealed record VisualCheckPointDto(
+    string Category,
+    string Observation,
+    bool Passed);
+
+public sealed record VisualMilestonePrecheckResponse(
+    string JobId,
+    string OutputId,
+    string ProjectId,
+    string MilestoneId,
+    int ReadinessScore,
+    string Summary,
+    string StageContextAlignment,
+    IReadOnlyList<VisualCheckPointDto> CheckItems,
+    string Disclaimer,
+    bool HumanReviewRequired,
+    bool AutoApproved,
+    DateTimeOffset CreatedAt);
