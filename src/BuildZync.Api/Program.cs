@@ -161,10 +161,9 @@ static bool IsAllowedCorsOrigin(string? origin, HashSet<string> explicitOrigins)
         return false;
     }
 
-    if (string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase))
+    if ((uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && uri.IsLoopback)
     {
-        return uri.Scheme is "http" or "https";
+        return true;
     }
 
     if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
@@ -182,7 +181,16 @@ void ConfigureBuildZyncCors(CorsPolicyBuilder policy)
     policy.SetIsOriginAllowed(origin => IsAllowedCorsOrigin(origin, explicitAllowedOrigins))
         .AllowCredentials()
         .WithMethods("GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS")
-        .WithHeaders("Authorization", "Content-Type", "X-CSRF-Token", "If-Match", "Idempotency-Key", "X-Correlation-ID", "X-BuildZync-Retried")
+        .WithHeaders(
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "X-CSRF-Token",
+            "If-Match",
+            "Idempotency-Key",
+            "X-Correlation-ID",
+            "X-BuildZync-Retried",
+            "X-Requested-With")
         .WithExposedHeaders("ETag");
 }
 
@@ -195,8 +203,8 @@ if (!string.IsNullOrEmpty(sessionSameSite)
 
 builder.Services.AddCors(options =>
 {
-    options.AddDefaultPolicy(ConfigureBuildZyncCors);
     options.AddPolicy("BuildZyncSessionBrowser", ConfigureBuildZyncCors);
+    options.AddDefaultPolicy(ConfigureBuildZyncCors);
 });
 
 // BuildZync application, object storage (Cloudflare R2 presigned / local dev fallback), and database
@@ -346,7 +354,7 @@ if (!app.Environment.IsDevelopment() && string.IsNullOrWhiteSpace(cloudRunPort))
 {
     app.UseHttpsRedirection();
 }
-app.UseCors();
+app.UseCors("BuildZyncSessionBrowser");
 app.UseAuthentication();
 app.UseAuthorization();
 
