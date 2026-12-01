@@ -143,7 +143,7 @@ var explicitAllowedOrigins = new HashSet<string>(
         .Select(o => o.Trim().TrimEnd('/')),
     StringComparer.OrdinalIgnoreCase);
 
-static bool IsAllowedCorsOrigin(string? origin, HashSet<string> explicitOrigins)
+static bool IsAllowedCorsOrigin(string? origin, HashSet<string> explicitOrigins, bool isDevelopment)
 {
     if (string.IsNullOrWhiteSpace(origin))
     {
@@ -161,14 +161,7 @@ static bool IsAllowedCorsOrigin(string? origin, HashSet<string> explicitOrigins)
         return false;
     }
 
-    if ((uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && uri.IsLoopback)
-    {
-        return true;
-    }
-
-    if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
-        && (string.Equals(uri.Host, "pages.dev", StringComparison.OrdinalIgnoreCase)
-            || uri.Host.EndsWith(".pages.dev", StringComparison.OrdinalIgnoreCase)))
+    if (isDevelopment && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && uri.IsLoopback)
     {
         return true;
     }
@@ -178,19 +171,11 @@ static bool IsAllowedCorsOrigin(string? origin, HashSet<string> explicitOrigins)
 
 void ConfigureBuildZyncCors(CorsPolicyBuilder policy)
 {
-    policy.SetIsOriginAllowed(origin => IsAllowedCorsOrigin(origin, explicitAllowedOrigins))
+    var isDev = builder.Environment.IsDevelopment();
+    policy.SetIsOriginAllowed(origin => IsAllowedCorsOrigin(origin, explicitAllowedOrigins, isDev))
         .AllowCredentials()
-        .WithMethods("GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS")
-        .WithHeaders(
-            "Authorization",
-            "Content-Type",
-            "Accept",
-            "X-CSRF-Token",
-            "If-Match",
-            "Idempotency-Key",
-            "X-Correlation-ID",
-            "X-BuildZync-Retried",
-            "X-Requested-With")
+        .AllowAnyMethod()
+        .AllowAnyHeader()
         .WithExposedHeaders("ETag");
 }
 
@@ -264,6 +249,15 @@ if (app.Environment.IsDevelopment())
 {
     app.UseBuildZyncSwaggerUi();
 }
+
+app.UseForwardedHeaders();
+if (!app.Environment.IsDevelopment() && string.IsNullOrWhiteSpace(containerPort))
+{
+    app.UseHttpsRedirection();
+}
+app.UseCors("BuildZyncSessionBrowser");
+app.UseAuthentication();
+app.UseAuthorization();
 
 // Infrastructure, Object Storage & Health
 app.MapBuildZyncHealth();
@@ -348,15 +342,6 @@ app.MapActiveProjectChatEndpoints();
 app.MapActiveProjectAnnouncementEndpoints();
 app.MapActiveProjectCompletionEndpoints();
 app.MapTrilingualAiEndpoints();
-
-app.UseForwardedHeaders();
-if (!app.Environment.IsDevelopment() && string.IsNullOrWhiteSpace(containerPort))
-{
-    app.UseHttpsRedirection();
-}
-app.UseCors("BuildZyncSessionBrowser");
-app.UseAuthentication();
-app.UseAuthorization();
 
 app.Run();
 
