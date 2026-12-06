@@ -55,7 +55,7 @@ public static class BuildZyncPersistenceRegistration
         services.AddScoped<QuotationApplicationService>();
         services.AddScoped<IOwnerQuoteComparisonStore, EfOwnerQuoteComparisonStore>();
         services.AddScoped<OwnerQuoteComparisonService>();
-        services.AddScoped<M2ApprovedOperations>();
+        services.AddScoped<ApprovedTenderOperations>();
         services.AddScoped<IOwnerAdvisoryStore, EfOwnerAdvisoryStore>();
         services.AddSingleton<IAdvisoryModelProvider, ConfiguredHttpAdvisoryModelProvider>();
         services.AddScoped<OwnerAdvisoryService>();
@@ -75,6 +75,9 @@ public static class BuildZyncPersistenceRegistration
         services.AddSingleton<ISessionIssuanceGate, ProductionSessionIssuanceGate>();
         services.AddScoped<ITrustedSessionCreationService, EfTrustedSessionCreationService>();
         services.AddSingleton<IContractorPasswordHasher, Pbkdf2ContractorPasswordHasher>();
+        services.AddSingleton<OtpEmailBackgroundDispatcher>();
+        services.AddSingleton<IOtpEmailBackgroundQueue>(sp => sp.GetRequiredService<OtpEmailBackgroundDispatcher>());
+        services.AddHostedService(sp => sp.GetRequiredService<OtpEmailBackgroundDispatcher>());
         services.AddScoped<IOtpNotificationSink, DevLoggingOtpNotificationSink>();
         services.AddScoped<IContractorRegistrationWorkspace, EfContractorRegistrationWorkspace>();
         services.AddScoped<ContractorRegistrationService>();

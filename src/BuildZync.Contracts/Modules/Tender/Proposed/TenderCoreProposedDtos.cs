@@ -3,7 +3,7 @@ namespace BuildZync.Contracts.Modules.Tender.Proposed;
 /// <summary>
 /// Approved M2 wire shapes. Routes stay unpublished until the M1 session bearer is mounted.
 /// </summary>
-public static class M2ContractMaturity
+public static class TenderContractMaturity
 {
     public const string ApprovedUnpublished = "APPROVED_UNPUBLISHED";
 }
@@ -64,6 +64,8 @@ public sealed record ContractorDirectoryQuery
 
     public bool? SavedOnly { get; init; }
 
+    public bool? FeaturedOnly { get; init; }
+
     public int? Page { get; init; }
 
     public int? PageSize { get; init; }
@@ -84,7 +86,9 @@ public sealed record ContractorDirectoryCard(
     string? Bio,
     string? ThumbnailUrl,
     string? CoverImageUrl,
-    string? VerifiedScopeLabel);
+    string? VerifiedScopeLabel,
+    string VerificationState = "Verified",
+    bool IsFeaturedOnLanding = false);
 
 public sealed record ContractorDirectoryResponse(
     bool PageApplied,
