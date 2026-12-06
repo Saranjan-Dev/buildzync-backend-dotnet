@@ -544,9 +544,16 @@ public sealed class ContractorRegistrationService(
         }
 
         var user = await workspace.FindUserByEmailAsync(email, cancellationToken);
-        if (user is null || string.IsNullOrWhiteSpace(user.PasswordHash))
+        if (user is null)
         {
             return Reject(ContractorRegistrationRejection.InvalidCredentials, "Invalid email address or password.");
+        }
+
+        if (string.IsNullOrWhiteSpace(user.PasswordHash))
+        {
+            return Reject(
+                ContractorRegistrationRejection.InvalidCredentials,
+                "This account was registered with Google and has no password set yet. Sign in with Google, or use Forgot Password to create a password.");
         }
 
         if (user.FailedLoginAttempts >= MaxFailedSignInAttempts)
