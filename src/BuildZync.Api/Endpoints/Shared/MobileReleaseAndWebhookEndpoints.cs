@@ -10,6 +10,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BuildZync.Api.Endpoints.Shared;
 
+public sealed record AndroidAbiReleaseArtifact(
+    string ApkObjectKey,
+    string ApkFileName,
+    long ApkSizeBytes,
+    string? Sha256);
+
 public sealed record AndroidReleaseManifest(
     int VersionCode,
     string VersionName,
@@ -19,7 +25,8 @@ public sealed record AndroidReleaseManifest(
     string? Sha256,
     string? ReleaseNotes,
     bool Mandatory,
-    DateTimeOffset PublishedAtUtc);
+    DateTimeOffset PublishedAtUtc,
+    Dictionary<string, AndroidAbiReleaseArtifact>? Abis = null);
 
 /// <summary>
 /// Public mobile release manifest endpoint (backed by Cloudflare R2) and
@@ -93,14 +100,38 @@ public static class MobileReleaseAndWebhookEndpoints
             return Results.Ok(new { available = false, platform = "android" });
         }
 
+        var requestedAbi = http.Request.Query["abi"].FirstOrDefault()?.Trim();
+        var selectedAbi = "universal";
+        var objectKey = manifest.ApkObjectKey;
         var fileName = string.IsNullOrWhiteSpace(manifest.ApkFileName)
             ? $"buildzync-owner-v{manifest.VersionName}.apk"
             : manifest.ApkFileName.Trim();
+        var sizeBytes = manifest.ApkSizeBytes;
+        var sha256 = manifest.Sha256;
+
+        if (!string.IsNullOrWhiteSpace(requestedAbi) && manifest.Abis is { Count: > 0 })
+        {
+            var matched = manifest.Abis.FirstOrDefault(kv =>
+                string.Equals(kv.Key, requestedAbi, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrWhiteSpace(matched.Key)
+                && matched.Value is not null
+                && !string.IsNullOrWhiteSpace(matched.Value.ApkObjectKey)
+                && matched.Value.ApkObjectKey.StartsWith("releases/android/", StringComparison.Ordinal))
+            {
+                selectedAbi = matched.Key;
+                objectKey = matched.Value.ApkObjectKey;
+                fileName = string.IsNullOrWhiteSpace(matched.Value.ApkFileName)
+                    ? $"buildzync-owner-v{manifest.VersionName}-{matched.Key}.apk"
+                    : matched.Value.ApkFileName.Trim();
+                sizeBytes = matched.Value.ApkSizeBytes;
+                sha256 = matched.Value.Sha256;
+            }
+        }
 
         var presigned = await storage.CreatePresignedDownloadAsync(
             new PresignedDownloadRequest(
                 FileAssetId: "mobile-release-android",
-                ObjectKey: manifest.ApkObjectKey,
+                ObjectKey: objectKey,
                 FileName: fileName,
                 MimeType: "application/vnd.android.package-archive",
                 Inline: false,
@@ -111,11 +142,12 @@ public static class MobileReleaseAndWebhookEndpoints
         {
             available = true,
             platform = "android",
+            abi = selectedAbi,
             versionCode = manifest.VersionCode,
             versionName = manifest.VersionName,
             apkFileName = fileName,
-            apkSizeBytes = manifest.ApkSizeBytes,
-            sha256 = manifest.Sha256,
+            apkSizeBytes = sizeBytes,
+            sha256,
             releaseNotes = manifest.ReleaseNotes,
             mandatory = manifest.Mandatory,
             publishedAtUtc = manifest.PublishedAtUtc,
