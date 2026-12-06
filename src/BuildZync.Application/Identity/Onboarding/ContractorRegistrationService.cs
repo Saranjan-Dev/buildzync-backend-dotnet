@@ -190,7 +190,8 @@ public sealed record ContractorRegistrationOperationResult(
 public sealed class ContractorRegistrationService(
     IContractorRegistrationWorkspace workspace,
     IContractorPasswordHasher passwordHasher,
-    IOtpNotificationSink otpSink)
+    IOtpNotificationSink otpSink,
+    IEmailDeliverabilityValidator? emailValidator = null)
 {
     public const string RegistrationOtpPurpose = "ContractorRegisterOtp";
     public const string PasswordResetOtpPurpose = "PasswordResetOtp";
@@ -236,6 +237,17 @@ public sealed class ContractorRegistrationService(
             return Reject(
                 ContractorRegistrationRejection.InvalidInput,
                 "Password must be at least 8 characters long.");
+        }
+
+        if (emailValidator is not null)
+        {
+            var deliverability = await emailValidator.ValidateAsync(email, cancellationToken);
+            if (!deliverability.IsDeliverable)
+            {
+                return Reject(
+                    ContractorRegistrationRejection.InvalidInput,
+                    deliverability.ErrorMessage ?? "Please enter a valid, active email address.");
+            }
         }
 
         if (await workspace.EmailExistsAsync(email, cancellationToken))
@@ -350,6 +362,17 @@ public sealed class ContractorRegistrationService(
             return Reject(
                 ContractorRegistrationRejection.InvalidInput,
                 "Password must be at least 8 characters long.");
+        }
+
+        if (emailValidator is not null)
+        {
+            var deliverability = await emailValidator.ValidateAsync(email, cancellationToken);
+            if (!deliverability.IsDeliverable)
+            {
+                return Reject(
+                    ContractorRegistrationRejection.InvalidInput,
+                    deliverability.ErrorMessage ?? "Please enter a valid, active email address.");
+            }
         }
 
         if (await workspace.EmailExistsAsync(email, cancellationToken))
