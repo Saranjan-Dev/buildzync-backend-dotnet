@@ -67,6 +67,15 @@ public sealed class EfPrivateInvitationStore(BuildZyncDbContext db) : IPrivateIn
         string expectedStatus,
         CancellationToken cancellationToken)
     {
+        var roundOpen = await db.Set<TenderRound>().AsNoTracking()
+            .AnyAsync(r => r.Id == updated.TenderRoundId && r.Status == RoundStatuses.Open, cancellationToken);
+        var hasAgreement = await db.Set<Agreement>().AsNoTracking()
+            .AnyAsync(a => a.ProjectId == updated.ProjectId && a.Status != "Cancelled" && a.Status != "Superseded", cancellationToken);
+        if (!roundOpen || hasAgreement)
+        {
+            return false;
+        }
+
         if (!db.Database.IsRelational())
         {
             var current = await db.Set<TenderInvitation>()
@@ -125,11 +134,13 @@ public sealed class EfPrivateInvitationStore(BuildZyncDbContext db) : IPrivateIn
         }
         if (await ProjectFirmTakenAsync(round.ProjectId, organisationIds, cancellationToken))
         {
+            if (transaction is not null) await transaction.RollbackAsync(cancellationToken);
             return InvitationPersistenceResult.DuplicateFirm;
         }
 
         if (await RoundConflictsAsync(round.Id, invitationIds, tenderRefs, organisationIds, cancellationToken))
         {
+            if (transaction is not null) await transaction.RollbackAsync(cancellationToken);
             return InvitationPersistenceResult.NotStored;
         }
 
@@ -196,7 +207,11 @@ public sealed class EfPrivateInvitationStore(BuildZyncDbContext db) : IPrivateIn
         IReadOnlyCollection<string> organisationIds,
         CancellationToken cancellationToken) =>
         db.Set<TenderInvitation>().AsNoTracking().AnyAsync(
-            invitation => invitation.ProjectId == projectId && organisationIds.Contains(invitation.OrgId),
+            invitation => invitation.ProjectId == projectId
+                && organisationIds.Contains(invitation.OrgId)
+                && invitation.Status != "Cancelled"
+                && invitation.Status != "Declined"
+                && invitation.Status != "Expired",
             cancellationToken);
 
     private async Task<bool> RoundConflictsAsync(
