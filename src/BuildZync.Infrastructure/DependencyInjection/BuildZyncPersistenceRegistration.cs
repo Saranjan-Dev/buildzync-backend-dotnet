@@ -81,6 +81,7 @@ public static class BuildZyncPersistenceRegistration
         services.AddHostedService(sp => sp.GetRequiredService<OtpEmailBackgroundDispatcher>());
         services.AddScoped<DevLoggingOtpNotificationSink>();
         services.AddScoped<IOtpNotificationSink>(sp => sp.GetRequiredService<DevLoggingOtpNotificationSink>());
+        services.AddSingleton<IEmailDeliverabilityValidator, DnsAndApiEmailDeliverabilityValidator>();
         services.AddScoped<IContractorRegistrationWorkspace, EfContractorRegistrationWorkspace>();
         services.AddScoped<ContractorRegistrationService>();
         services.AddScoped<EfGoogleOnboardingDirectory>();
