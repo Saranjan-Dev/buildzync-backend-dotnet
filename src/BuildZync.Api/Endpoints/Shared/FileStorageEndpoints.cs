@@ -158,8 +158,16 @@ public static partial class FileStorageEndpoints
             {
                 ActorRole.PlatformAdmin => actor.MfaVerified,
                 ActorRole.Owner => string.Equals(project.OwnerUserId, actor.UserId, StringComparison.Ordinal),
-                ActorRole.ContractorPm or ActorRole.SiteSupervisor => !string.IsNullOrWhiteSpace(orgId)
-                    && string.Equals(project.AwardedContractorOrgId, orgId, StringComparison.Ordinal),
+                ActorRole.ContractorPm => !string.IsNullOrWhiteSpace(orgId)
+                    && (string.Equals(project.AwardedContractorOrgId, orgId, StringComparison.Ordinal)
+                        || await db.Set<BuildZync.Domain.Modules.Tender.Agreement>().AsNoTracking()
+                            .AnyAsync(a => a.ProjectId == projectId && a.OrgId == orgId && a.Status != "Cancelled" && a.Status != "Superseded", ct)
+                        || await db.Set<BuildZync.Domain.Modules.Tender.TenderInvitation>().AsNoTracking()
+                            .AnyAsync(i => i.ProjectId == projectId && i.OrgId == orgId && i.Status != "Cancelled" && i.Status != "Declined", ct)),
+                ActorRole.SiteSupervisor => !string.IsNullOrWhiteSpace(orgId)
+                    && string.Equals(project.AwardedContractorOrgId, orgId, StringComparison.Ordinal)
+                    && await db.Set<StaffAssignment>().AsNoTracking()
+                        .AnyAsync(s => s.ProjectId == projectId && s.UserId == actor.UserId && s.IsActive && s.RevokedAt == null, ct),
                 _ => false
             };
 
@@ -522,6 +530,23 @@ public static partial class FileStorageEndpoints
                 || asset.ObjectKey.Contains("/vault/", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(asset.ProjectId))
+            {
+                if (!string.Equals(asset.UploadedByUserId, actor.UserId, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                var hasActiveAssignment = await db.Set<StaffAssignment>().AsNoTracking()
+                    .AnyAsync(s => s.ProjectId == asset.ProjectId && s.UserId == actor.UserId && s.IsActive && s.RevokedAt == null, ct);
+                if (!hasActiveAssignment)
+                {
+                    return false;
+                }
             }
 
             if (string.Equals(asset.AccessClass, "ContractorPrivate", StringComparison.Ordinal)

@@ -219,7 +219,6 @@ public static class TenderCoreEndpoints
                      && a.Status != "ActiveConfirmed")
             .Select(a => a.ProjectId)
             .ToHashSet(StringComparer.Ordinal);
-
         var coverUrls = await ResolveProjectCoverUrlsAsync(allProjIds, http, db, storage, cancellationToken);
 
         var statusFilter = http.Request.Query["status"].FirstOrDefault()?.Trim();
@@ -950,11 +949,20 @@ public static class TenderCoreEndpoints
             };
         }).ToArray();
 
+        var activeAgreement = await db.Set<Agreement>().AsNoTracking()
+            .Where(a => a.ProjectId == projectId && a.Status != "Cancelled" && a.Status != "Superseded")
+            .OrderByDescending(a => a.AgreementVersion)
+            .Select(a => new { a.Id, a.QuotationId })
+            .FirstOrDefaultAsync(cancellationToken);
+
         return JsonResult(StatusCodes.Status200OK, new
         {
             projectId,
             projectTitle = project?.Title ?? "Project Tender",
             projectDistrict = project?.District ?? "Colombo",
+            hasAgreement = activeAgreement is not null,
+            agreementId = activeAgreement?.Id,
+            selectedQuotationId = activeAgreement?.QuotationId,
             submissionWindowDays = primaryTiming.SubmissionWindowDays,
             awardWindowDays = primaryTiming.AwardWindowDays,
             submissionDeadlineAt = primaryTiming.ExpiresAt?.ToString("O"),
@@ -1449,8 +1457,19 @@ public static class TenderCoreEndpoints
         }
 
         var invitation = read.Invitations[0];
+        if (invitation.Status is "Cancelled" or "Declined" or "Expired" or "Awarded" or "NotSelected")
+        {
+            return ProblemResult("invalid-transition", http.TraceIdentifier, "This tender invitation is closed and cannot acknowledge addenda.");
+        }
+
         var round = await db.Set<TenderRound>().AsNoTracking()
             .SingleOrDefaultAsync(r => r.Id == invitation.TenderRoundId, cancellationToken);
+        var hasAgreement = await db.Set<Agreement>().AsNoTracking()
+            .AnyAsync(a => a.ProjectId == invitation.ProjectId && a.Status != "Cancelled" && a.Status != "Superseded", cancellationToken);
+        if (hasAgreement || (round is not null && !string.Equals(round.Status, RoundStatuses.Open, StringComparison.OrdinalIgnoreCase)))
+        {
+            return ProblemResult("invalid-transition", http.TraceIdentifier, "This tender round is closed or in the agreement stage.");
+        }
 
         db.Set<AuditLogEvent>().Add(new AuditLogEvent
         {
@@ -1736,10 +1755,17 @@ public static class TenderCoreEndpoints
         }
 
         var hasAgreement = await db.Set<Agreement>().AsNoTracking()
-            .AnyAsync(a => a.QuotationId == quote.Id && a.Status != "Cancelled" && a.Status != "Superseded", cancellationToken);
+            .AnyAsync(a => a.ProjectId == quote.ProjectId && a.Status != "Cancelled" && a.Status != "Superseded", cancellationToken);
         if (hasAgreement)
         {
-            return ProblemResult("invalid-transition", http.TraceIdentifier, "Cannot withdraw a quotation linked to an active or pending agreement.");
+            return ProblemResult("invalid-transition", http.TraceIdentifier, "Cannot withdraw or modify quotations once this project has entered the agreement stage.");
+        }
+
+        var currentInv = await db.Set<TenderInvitation>().AsNoTracking()
+            .FirstOrDefaultAsync(i => i.Id == quote.TenderInvitationId, cancellationToken);
+        if (currentInv is not null && currentInv.Status is "Cancelled" or "Declined" or "Expired" or "Awarded" or "NotSelected")
+        {
+            return ProblemResult("invalid-transition", http.TraceIdentifier, $"Cannot withdraw quotation when invitation status is {currentInv.Status}.");
         }
 
         if (string.Equals(quote.Status, "Withdrawn", StringComparison.Ordinal))
@@ -1854,6 +1880,7 @@ public static class TenderCoreEndpoints
         string tenderId,
         HttpContext http,
         OwnerQuoteComparisonService service,
+        BuildZyncDbContext db,
         CancellationToken cancellationToken)
     {
         var resolved = await TenderSessionActor.ResolveAsync(http, cancellationToken);
@@ -1864,7 +1891,21 @@ public static class TenderCoreEndpoints
             return ProblemResult(mapped.Failure, http.TraceIdentifier);
         }
 
-        return JsonResult(StatusCodes.Status200OK, mapped.Value!);
+        var activeAgreement = await db.Set<Agreement>().AsNoTracking()
+            .Where(a => a.ProjectId == projectId && a.Status != "Cancelled" && a.Status != "Superseded")
+            .OrderByDescending(a => a.AgreementVersion)
+            .Select(a => new { a.QuotationId })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var body = activeAgreement is not null
+            ? mapped.Value! with
+            {
+                HasAgreement = true,
+                SelectedQuotationId = activeAgreement.QuotationId
+            }
+            : mapped.Value!;
+
+        return JsonResult(StatusCodes.Status200OK, body);
     }
 
     private static async Task<IResult> ReadOwnerSubmittedQuote(
@@ -1884,6 +1925,14 @@ public static class TenderCoreEndpoints
         var d = outcome.Detail;
         var quoteRow = await db.Set<Quotation>().AsNoTracking()
             .FirstOrDefaultAsync(q => q.Id == quotationId, cancellationToken);
+        var quoteProjectId = outcome.ProjectId ?? quoteRow?.ProjectId ?? string.Empty;
+        var activeQuoteAgreement = string.IsNullOrWhiteSpace(quoteProjectId)
+            ? null
+            : await db.Set<Agreement>().AsNoTracking()
+                .Where(a => a.ProjectId == quoteProjectId && a.Status != "Cancelled" && a.Status != "Superseded")
+                .OrderByDescending(a => a.AgreementVersion)
+                .Select(a => new { a.Id, a.QuotationId })
+                .FirstOrDefaultAsync(cancellationToken);
 
         var inclusions = new List<string>();
         var exclusions = new List<string>();
@@ -1961,7 +2010,11 @@ public static class TenderCoreEndpoints
             tradingName = d.TradingName,
             contractorGrade = d.CidaGrade ?? "CIDA",
             cidaGrade = d.CidaGrade,
-            status = quoteRow?.Status ?? "Submitted",
+            status = string.Equals(activeQuoteAgreement?.QuotationId, d.QuotationId, StringComparison.Ordinal)
+                ? "Awarded"
+                : (quoteRow?.Status ?? "Submitted"),
+            hasAgreement = activeQuoteAgreement is not null,
+            agreementId = activeQuoteAgreement?.Id,
             selectionReady = d.SelectionReady,
             version = d.VersionNo ?? 1,
             versionNo = d.VersionNo ?? 1,
@@ -2058,6 +2111,20 @@ public static class TenderCoreEndpoints
         if (!authorized || quote is null || recipientUserId is null)
         {
             return ProblemResult("not-found", http.TraceIdentifier);
+        }
+
+        var clarificationInv = await db.Set<TenderInvitation>().AsNoTracking()
+            .FirstOrDefaultAsync(i => i.Id == quote.TenderInvitationId, cancellationToken);
+        if (clarificationInv is not null && clarificationInv.Status is "Cancelled" or "Declined" or "Expired" or "NotSelected")
+        {
+            return ProblemResult("invalid-transition", http.TraceIdentifier, "This tender invitation is closed; new clarifications are disabled.");
+        }
+
+        var blockedByAgreement = await db.Set<Agreement>().AsNoTracking()
+            .AnyAsync(a => a.ProjectId == quote.ProjectId && a.Status != "Cancelled" && a.Status != "Superseded" && a.OrgId != quote.OrgId, cancellationToken);
+        if (blockedByAgreement)
+        {
+            return ProblemResult("invalid-transition", http.TraceIdentifier, "Another contractor has been selected for this tender.");
         }
 
         var message = new QuotationClarification
@@ -2575,10 +2642,21 @@ public static class TenderCoreEndpoints
         var invitations = await db.Set<TenderInvitation>().AsNoTracking()
             .Where(i => roundIds.Contains(i.TenderRoundId))
             .ToListAsync(cancellationToken);
+        var projectIds = rounds.Select(r => r.ProjectId).Distinct().ToArray();
+        var agreementProjectIds = projectIds.Length == 0
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : (await db.Set<Agreement>().AsNoTracking()
+                .Where(a => projectIds.Contains(a.ProjectId) && a.Status != "Cancelled" && a.Status != "Superseded")
+                .Select(a => a.ProjectId)
+                .Distinct()
+                .ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
 
         return JsonResult(StatusCodes.Status200OK, new
         {
-            items = rounds.Select(r => TenderResponseMaps.Round(r, invitations.Where(i => i.TenderRoundId == r.Id).ToArray())).ToArray()
+            items = rounds.Select(r => TenderResponseMaps.Round(
+                r,
+                invitations.Where(i => i.TenderRoundId == r.Id).ToArray(),
+                agreementProjectIds.Contains(r.ProjectId))).ToArray()
         });
     }
 
@@ -2688,7 +2766,7 @@ public static class TenderCoreEndpoints
             return JsonResult(StatusCodes.Status200OK, new { items = Array.Empty<object>() });
         }
 
-        return await ListOwnerSubmittedQuotes(projectId, latestRoundId, http, service, cancellationToken);
+        return await ListOwnerSubmittedQuotes(projectId, latestRoundId, http, service, db, cancellationToken);
     }
 
     private static async Task<IResult> RejectSubmittedQuote(
