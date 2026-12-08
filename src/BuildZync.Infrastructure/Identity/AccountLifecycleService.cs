@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using BuildZync.Application.Identity.Onboarding;
 using BuildZync.Domain.Modules.Identity;
 using BuildZync.Infrastructure.Persistence;
@@ -15,23 +13,15 @@ public enum AccountLifecycleFailure
     Unauthorized,
     Forbidden,
     NotFound,
-    Conflict,
-    TooManyAttempts
+    Conflict
 }
 
 public sealed record AccountLifecycleResult(
     bool Success,
     AccountLifecycleFailure Failure = AccountLifecycleFailure.None,
-    string? ErrorMessage = null,
-    string? TargetEmail = null,
-    DateTimeOffset? ExpiresAt = null,
-    User? UpdatedUser = null)
+    string? ErrorMessage = null)
 {
-    public static AccountLifecycleResult Ok(
-        string? targetEmail = null,
-        DateTimeOffset? expiresAt = null,
-        User? updatedUser = null) =>
-        new(true, AccountLifecycleFailure.None, null, targetEmail, expiresAt, updatedUser);
+    public static AccountLifecycleResult Ok() => new(true);
 
     public static AccountLifecycleResult Fail(AccountLifecycleFailure failure, string errorMessage) =>
         new(false, failure, errorMessage);
@@ -41,20 +31,14 @@ public sealed record AccountPurgeResult(int DeletedCount, int SkippedActiveProje
 
 /// <summary>
 /// Manages authenticated user self-service account security and lifecycle operations:
-/// OTP-verified Gmail changes, password updates, safe account deletion (anonymize + revoke),
-/// and 180-day inactive account cleanup.
+/// password updates, safe account deletion (anonymize + revoke), and 180-day inactive account cleanup.
 /// </summary>
 public sealed class AccountLifecycleService(
     BuildZyncDbContext dbContext,
     IContractorPasswordHasher passwordHasher,
-    IEmailDeliverabilityValidator emailValidator,
-    IOtpNotificationSink otpSink,
     ILogger<AccountLifecycleService> logger)
 {
-    public const string EmailChangeOtpPurpose = "EmailChangeOtp";
     public const int DefaultInactiveDeleteDays = 180;
-    private const int OtpExpiryMinutes = 10;
-    private const int MaxOtpAttempts = 5;
 
     private static readonly HashSet<string> ActiveProjectStatuses = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -66,181 +50,6 @@ public sealed class AccountLifecycleService(
         "HANDOVER",
         "ONGOING"
     };
-
-    public async Task<AccountLifecycleResult> RequestEmailChangeAsync(
-        string userId,
-        string newEmail,
-        string? currentPassword,
-        DateTimeOffset now,
-        CancellationToken cancellationToken = default)
-    {
-        var user = await dbContext.Users
-            .SingleOrDefaultAsync(u => u.Id == userId, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (user is null || !string.Equals(user.AccountState, AccountStates.Active, StringComparison.Ordinal))
-        {
-            return AccountLifecycleResult.Fail(AccountLifecycleFailure.Unauthorized, "Canonical account could not be resolved.");
-        }
-
-        if (!string.IsNullOrWhiteSpace(user.PasswordHash))
-        {
-            if (string.IsNullOrEmpty(currentPassword) || !passwordHasher.VerifyPassword(currentPassword, user.PasswordHash))
-            {
-                return AccountLifecycleResult.Fail(AccountLifecycleFailure.InvalidInput, "Current password is incorrect.");
-            }
-        }
-
-        var normalizedNewEmail = (newEmail ?? string.Empty).Trim().ToLowerInvariant();
-        var syntaxCheck = DnsAndApiEmailDeliverabilityValidator.ValidateStrictGmailSyntax(normalizedNewEmail);
-        if (!syntaxCheck.IsDeliverable)
-        {
-            return AccountLifecycleResult.Fail(
-                AccountLifecycleFailure.InvalidInput,
-                syntaxCheck.ErrorMessage ?? "Only @gmail.com email addresses are allowed.");
-        }
-
-        var deliverability = await emailValidator.ValidateAsync(normalizedNewEmail, cancellationToken).ConfigureAwait(false);
-        if (!deliverability.IsDeliverable)
-        {
-            return AccountLifecycleResult.Fail(
-                AccountLifecycleFailure.InvalidInput,
-                deliverability.ErrorMessage ?? "Please enter a valid deliverable @gmail.com address.");
-        }
-
-        if (string.Equals(user.Email.Trim(), normalizedNewEmail, StringComparison.OrdinalIgnoreCase))
-        {
-            return AccountLifecycleResult.Fail(
-                AccountLifecycleFailure.InvalidInput,
-                "New Gmail address must be different from your current email.");
-        }
-
-        var emailInUse = await dbContext.Users
-            .AsNoTracking()
-            .AnyAsync(u => u.Id != user.Id && u.Email.ToLower() == normalizedNewEmail, cancellationToken)
-            .ConfigureAwait(false);
-        if (emailInUse)
-        {
-            return AccountLifecycleResult.Fail(
-                AccountLifecycleFailure.Conflict,
-                "This Gmail address is already registered to another account.");
-        }
-
-        var priorChallenges = await dbContext.Set<AuthChallenge>()
-            .Where(c => c.UserId == user.Id && c.Purpose == EmailChangeOtpPurpose && c.ConsumedAt == null)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-        foreach (var prior in priorChallenges)
-        {
-            prior.ConsumedAt = now;
-        }
-
-        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
-        var expiresAt = now.AddMinutes(OtpExpiryMinutes);
-        dbContext.Set<AuthChallenge>().Add(new AuthChallenge
-        {
-            Id = $"chg_{Guid.NewGuid():N}",
-            UserId = user.Id,
-            Purpose = EmailChangeOtpPurpose,
-            SecretHash = HashEmailChangeOtp(normalizedNewEmail, code),
-            AttemptCount = 0,
-            ExpiresAt = expiresAt,
-            CreatedAt = now
-        });
-
-        await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-
-        await otpSink.DeliverRegistrationOtpAsync(
-            normalizedNewEmail,
-            user.FullName,
-            code,
-            expiresAt,
-            cancellationToken).ConfigureAwait(false);
-
-        return AccountLifecycleResult.Ok(targetEmail: normalizedNewEmail, expiresAt: expiresAt);
-    }
-
-    public async Task<AccountLifecycleResult> ConfirmEmailChangeAsync(
-        string userId,
-        string newEmail,
-        string code,
-        DateTimeOffset now,
-        CancellationToken cancellationToken = default)
-    {
-        var user = await dbContext.Users
-            .SingleOrDefaultAsync(u => u.Id == userId, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (user is null || !string.Equals(user.AccountState, AccountStates.Active, StringComparison.Ordinal))
-        {
-            return AccountLifecycleResult.Fail(AccountLifecycleFailure.Unauthorized, "Canonical account could not be resolved.");
-        }
-
-        var normalizedNewEmail = (newEmail ?? string.Empty).Trim().ToLowerInvariant();
-        var trimmedCode = (code ?? string.Empty).Trim();
-        if (string.IsNullOrEmpty(normalizedNewEmail) || trimmedCode.Length != 6)
-        {
-            return AccountLifecycleResult.Fail(AccountLifecycleFailure.InvalidInput, "Enter the 6-digit verification code sent to your new Gmail.");
-        }
-
-        var pending = await dbContext.Set<AuthChallenge>()
-            .Where(c => c.UserId == user.Id && c.Purpose == EmailChangeOtpPurpose && c.ConsumedAt == null)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        var challenge = pending.OrderByDescending(c => c.CreatedAt).FirstOrDefault();
-        if (challenge is null || challenge.ExpiresAt < now)
-        {
-            return AccountLifecycleResult.Fail(
-                AccountLifecycleFailure.InvalidInput,
-                "Verification code has expired or is missing. Request a new code.");
-        }
-
-        if (challenge.AttemptCount >= MaxOtpAttempts)
-        {
-            return AccountLifecycleResult.Fail(
-                AccountLifecycleFailure.TooManyAttempts,
-                "Too many invalid verification attempts. Request a new code.");
-        }
-
-        if (!VerifyEmailChangeOtp(normalizedNewEmail, trimmedCode, challenge.SecretHash))
-        {
-            challenge.AttemptCount++;
-            await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            return AccountLifecycleResult.Fail(AccountLifecycleFailure.InvalidInput, "Invalid verification code.");
-        }
-
-        var emailInUse = await dbContext.Users
-            .AsNoTracking()
-            .AnyAsync(u => u.Id != user.Id && u.Email.ToLower() == normalizedNewEmail, cancellationToken)
-            .ConfigureAwait(false);
-        if (emailInUse)
-        {
-            return AccountLifecycleResult.Fail(
-                AccountLifecycleFailure.Conflict,
-                "This Gmail address is already registered to another account.");
-        }
-
-        challenge.ConsumedAt = now;
-        user.Email = normalizedNewEmail;
-
-        // Remove stale external identity links that no longer match the updated Gmail address.
-        var mismatchedLinks = await dbContext.Set<UserExternalIdentity>()
-            .Where(x => x.UserId == user.Id)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-        foreach (var link in mismatchedLinks)
-        {
-            if (!string.Equals(link.EmailAtLink?.Trim(), normalizedNewEmail, StringComparison.OrdinalIgnoreCase))
-            {
-                dbContext.Set<UserExternalIdentity>().Remove(link);
-            }
-        }
-
-        await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        logger.LogInformation("Updated account email for user {UserId}.", user.Id);
-        return AccountLifecycleResult.Ok(targetEmail: normalizedNewEmail, updatedUser: user);
-    }
 
     public async Task<AccountLifecycleResult> ChangePasswordAsync(
         string userId,
@@ -519,20 +328,5 @@ public sealed class AccountLifecycleService(
         }
 
         return false;
-    }
-
-    private static string HashEmailChangeOtp(string normalizedEmail, string code)
-    {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{normalizedEmail}|{code}"));
-        return Convert.ToHexString(bytes);
-    }
-
-    private static bool VerifyEmailChangeOtp(string normalizedEmail, string code, string storedHash)
-    {
-        var expectedHex = HashEmailChangeOtp(normalizedEmail, code);
-        var expectedBytes = Encoding.UTF8.GetBytes(expectedHex);
-        var actualBytes = Encoding.UTF8.GetBytes(storedHash ?? string.Empty);
-        return expectedBytes.Length == actualBytes.Length
-            && CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes);
     }
 }

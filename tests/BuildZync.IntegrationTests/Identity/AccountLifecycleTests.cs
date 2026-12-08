@@ -1,12 +1,8 @@
-using BuildZync.Application.Identity.Onboarding;
 using BuildZync.Domain.Modules.Identity;
 using BuildZync.Domain.Modules.Projects;
 using BuildZync.Infrastructure.Identity;
 using BuildZync.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BuildZync.IntegrationTests;
@@ -16,142 +12,25 @@ namespace BuildZync.IntegrationTests;
 [Trait("Stakeholder", "Shared")]
 public sealed class AccountLifecycleTests
 {
-    private sealed class CapturingOtpSink : IOtpNotificationSink
-    {
-        public string? LastEmail { get; private set; }
-        public string? LastCode { get; private set; }
-        public int Count { get; private set; }
-
-        public Task DeliverRegistrationOtpAsync(
-            string email,
-            string fullName,
-            string code,
-            DateTimeOffset expiresAt,
-            CancellationToken cancellationToken = default)
-        {
-            Count++;
-            LastEmail = email;
-            LastCode = code;
-            return Task.CompletedTask;
-        }
-    }
-
-    private sealed class DevTestEnv : IHostEnvironment
-    {
-        public string EnvironmentName { get; set; } = Environments.Development;
-        public string ApplicationName { get; set; } = "BuildZync.Api";
-        public string ContentRootPath { get; set; } = Directory.GetCurrentDirectory();
-        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
-    }
-
-    private static (BuildZyncDbContext Db, AccountLifecycleService Service, CapturingOtpSink OtpSink, Pbkdf2ContractorPasswordHasher Hasher) CreateHarness(
+    private static (BuildZyncDbContext Db, AccountLifecycleService Service, Pbkdf2ContractorPasswordHasher Hasher) CreateHarness(
         string? name = null)
     {
         var dbName = name ?? $"bz_lifecycle_{Guid.NewGuid():N}";
         var db = new BuildZyncDbContext(
             new DbContextOptionsBuilder<BuildZyncDbContext>().UseInMemoryDatabase(dbName).Options);
         var hasher = new Pbkdf2ContractorPasswordHasher();
-        var otpSink = new CapturingOtpSink();
-        var cfg = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["BuildZync:Email:StrictDeliverabilityCheck"] = "false"
-            })
-            .Build();
-        var emailValidator = new DnsAndApiEmailDeliverabilityValidator(
-            cfg,
-            new DevTestEnv(),
-            NullLogger<DnsAndApiEmailDeliverabilityValidator>.Instance);
         var service = new AccountLifecycleService(
             db,
             hasher,
-            emailValidator,
-            otpSink,
             NullLogger<AccountLifecycleService>.Instance);
 
-        return (db, service, otpSink, hasher);
-    }
-
-    [Fact]
-    public async Task ChangeGmail_ValidatesStrictGmailAndOtp_AndUpdatesEmail()
-    {
-        var (db, service, otpSink, hasher) = CreateHarness();
-        await using var _ = db;
-        var now = DateTimeOffset.UtcNow;
-
-        var user = new User
-        {
-            Id = "usr_email_chg_1",
-            FullName = "Nimal Perera",
-            Email = "nimal.old@gmail.com",
-            Phone = "+94771234567",
-            PasswordHash = hasher.HashPassword("Pass@1234"),
-            AccountCategory = AccountCategories.ProjectOwner,
-            AccountState = AccountStates.Active,
-            RegisteredAt = now.AddDays(-10)
-        };
-        var otherUser = new User
-        {
-            Id = "usr_email_chg_2",
-            FullName = "Kamal Silva",
-            Email = "kamal.taken@gmail.com",
-            Phone = "+94771234568",
-            PasswordHash = hasher.HashPassword("Pass@1234"),
-            AccountCategory = AccountCategories.ProjectOwner,
-            AccountState = AccountStates.Active,
-            RegisteredAt = now.AddDays(-10)
-        };
-        db.Users.AddRange(user, otherUser);
-        db.Set<UserExternalIdentity>().Add(new UserExternalIdentity
-        {
-            Id = "ext_1",
-            UserId = user.Id,
-            ProviderCode = "Google",
-            Issuer = "https://accounts.google.com",
-            Subject = "sub_123",
-            EmailAtLink = "nimal.old@gmail.com",
-            LinkMethod = "SignIn",
-            LinkStatus = "Active",
-            LinkedAt = now.AddDays(-5)
-        });
-        await db.SaveChangesAsync();
-
-        var wrongPw = await service.RequestEmailChangeAsync(user.Id, "nimal.new@gmail.com", "WrongPass!", now);
-        Assert.False(wrongPw.Success);
-        Assert.Contains("Current password is incorrect", wrongPw.ErrorMessage);
-
-        var typoDomain = await service.RequestEmailChangeAsync(user.Id, "nimal.new@gmil.com", "Pass@1234", now);
-        Assert.False(typoDomain.Success);
-        Assert.Contains("gmail.com", typoDomain.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-
-        var nonGmail = await service.RequestEmailChangeAsync(user.Id, "nimal@lankabuild.lk", "Pass@1234", now);
-        Assert.False(nonGmail.Success);
-        Assert.Contains("@gmail.com", nonGmail.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-
-        var duplicate = await service.RequestEmailChangeAsync(user.Id, "kamal.taken@gmail.com", "Pass@1234", now);
-        Assert.False(duplicate.Success);
-        Assert.Equal(AccountLifecycleFailure.Conflict, duplicate.Failure);
-
-        var reqOk = await service.RequestEmailChangeAsync(user.Id, "nimal.updated@gmail.com", "Pass@1234", now);
-        Assert.True(reqOk.Success);
-        Assert.Equal("nimal.updated@gmail.com", otpSink.LastEmail);
-        Assert.Equal(6, otpSink.LastCode?.Length);
-
-        var badOtp = await service.ConfirmEmailChangeAsync(user.Id, "nimal.updated@gmail.com", "000000", now);
-        Assert.False(badOtp.Success);
-
-        var confirmOk = await service.ConfirmEmailChangeAsync(user.Id, "nimal.updated@gmail.com", otpSink.LastCode!, now);
-        Assert.True(confirmOk.Success);
-
-        var reloaded = await db.Users.SingleAsync(u => u.Id == user.Id);
-        Assert.Equal("nimal.updated@gmail.com", reloaded.Email);
-        Assert.Empty(await db.Set<UserExternalIdentity>().Where(x => x.UserId == user.Id).ToListAsync());
+        return (db, service, hasher);
     }
 
     [Fact]
     public async Task ChangePassword_VerifiesCurrentAndRevokesOtherSessionsOnly()
     {
-        var (db, service, _, hasher) = CreateHarness();
+        var (db, service, hasher) = CreateHarness();
         await using var _ = db;
         var now = DateTimeOffset.UtcNow;
 
@@ -208,7 +87,7 @@ public sealed class AccountLifecycleTests
     [Fact]
     public async Task DeleteAccount_BlocksWithActiveProject_AndAnonymizesWhenSafe()
     {
-        var (db, service, _, hasher) = CreateHarness();
+        var (db, service, hasher) = CreateHarness();
         await using var _ = db;
         var now = DateTimeOffset.UtcNow;
 
@@ -311,7 +190,7 @@ public sealed class AccountLifecycleTests
     [Fact]
     public async Task PurgeInactiveAccounts_DeletesOnly180DayInactiveNonAdminWithoutActiveProjects()
     {
-        var (db, service, _, hasher) = CreateHarness();
+        var (db, service, hasher) = CreateHarness();
         await using var _ = db;
         var now = DateTimeOffset.UtcNow;
 
