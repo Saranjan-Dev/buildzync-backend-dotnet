@@ -24,6 +24,22 @@ public sealed record UpdateMyProfileRequest(
     string? AvatarAssetId = null,
     string? AvatarUrl = null);
 
+public sealed record RequestEmailChangeRequest(
+    string NewEmail,
+    string? CurrentPassword = null);
+
+public sealed record ConfirmEmailChangeRequest(
+    string NewEmail,
+    string Code);
+
+public sealed record ChangeMyPasswordRequest(
+    string? CurrentPassword,
+    string NewPassword);
+
+public sealed record DeleteMyAccountRequest(
+    string? CurrentPassword = null,
+    string? ConfirmationText = null);
+
 /// <summary>
 /// Shared identity profile, recovery, unified sign-in/OTP verification dispatchers,
 /// and session/cookie helpers used across all role-specific auth endpoint modules.
@@ -78,6 +94,51 @@ internal static class IdentityAuthEndpointHelpers
             .Produces(StatusCodes.Status204NoContent)
             .Produces<ApiProblem>(StatusCodes.Status400BadRequest)
             .Produces<ApiProblem>(StatusCodes.Status401Unauthorized)
+            .RequireCors("BuildZyncSessionBrowser");
+
+        endpoints.MapPost("/v1/me/email/request-change", RequestEmailChange)
+            .RequireAuthorization()
+            .WithTags("Shared - Auth & Profile")
+            .WithName("RequestEmailChange")
+            .WithSummary("Verify current password (when configured) and dispatch a 6-digit OTP to the requested new @gmail.com address")
+            .Produces(StatusCodes.Status200OK)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest)
+            .Produces<ApiProblem>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict)
+            .RequireCors("BuildZyncSessionBrowser");
+
+        endpoints.MapPost("/v1/me/email/confirm-change", ConfirmEmailChange)
+            .RequireAuthorization()
+            .WithTags("Shared - Auth & Profile")
+            .WithName("ConfirmEmailChange")
+            .WithSummary("Confirm a pending @gmail.com change using the 6-digit OTP and return the updated user profile")
+            .Produces<ContractorAuthUserDto>(StatusCodes.Status200OK)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest)
+            .Produces<ApiProblem>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict)
+            .Produces<ApiProblem>(StatusCodes.Status429TooManyRequests)
+            .RequireCors("BuildZyncSessionBrowser");
+
+        endpoints.MapPost("/v1/me/change-password", ChangeMyPassword)
+            .RequireAuthorization()
+            .WithTags("Shared - Auth & Profile")
+            .WithName("ChangeMyPassword")
+            .WithSummary("Change password for the authenticated user and revoke other active sessions")
+            .Produces(StatusCodes.Status200OK)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest)
+            .Produces<ApiProblem>(StatusCodes.Status401Unauthorized)
+            .RequireCors("BuildZyncSessionBrowser");
+
+        endpoints.MapPost("/v1/me/delete-account", DeleteMyAccount)
+            .RequireAuthorization()
+            .WithTags("Shared - Auth & Profile")
+            .WithName("DeleteMyAccount")
+            .WithSummary("Permanently deactivate and anonymize the authenticated account if no active projects are in progress")
+            .Produces(StatusCodes.Status200OK)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest)
+            .Produces<ApiProblem>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden)
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict)
             .RequireCors("BuildZyncSessionBrowser");
 
         auth.MapPost("/mfa/verify", VerifyOtpOrAdminMfa)
@@ -251,6 +312,172 @@ internal static class IdentityAuthEndpointHelpers
         }
 
         return Results.NoContent();
+    }
+
+    private static async Task<IResult> RequestEmailChange(
+        HttpContext context,
+        RequestEmailChangeRequest? request,
+        IActiveSessionStateResolver stateResolver,
+        AccountLifecycleService lifecycleService,
+        CancellationToken cancellationToken)
+    {
+        SessionEndpoints.NoStore(context.Response);
+        var userId = await ResolveValidatedUserIdAsync(context, stateResolver, cancellationToken);
+        if (userId is null)
+        {
+            return SessionEndpoints.Problem(StatusCodes.Status401Unauthorized, "Authentication required", "A valid BuildZync session is required.");
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(request.NewEmail))
+        {
+            return SessionEndpoints.Problem(StatusCodes.Status400BadRequest, "Invalid request", "Enter a new @gmail.com email address.");
+        }
+
+        var result = await lifecycleService.RequestEmailChangeAsync(
+            userId,
+            request.NewEmail,
+            request.CurrentPassword,
+            DateTimeOffset.UtcNow,
+            cancellationToken);
+
+        return result.Success
+            ? Results.Ok(new
+            {
+                ok = true,
+                email = result.TargetEmail,
+                expiresAt = result.ExpiresAt,
+                message = $"Verification code sent to {result.TargetEmail}."
+            })
+            : MapLifecycleFailure(result);
+    }
+
+    private static async Task<IResult> ConfirmEmailChange(
+        HttpContext context,
+        ConfirmEmailChangeRequest? request,
+        IActiveSessionStateResolver stateResolver,
+        AccountLifecycleService lifecycleService,
+        ContractorRegistrationService regService,
+        CancellationToken cancellationToken)
+    {
+        SessionEndpoints.NoStore(context.Response);
+        var userId = await ResolveValidatedUserIdAsync(context, stateResolver, cancellationToken);
+        if (userId is null)
+        {
+            return SessionEndpoints.Problem(StatusCodes.Status401Unauthorized, "Authentication required", "A valid BuildZync session is required.");
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(request.NewEmail) || string.IsNullOrWhiteSpace(request.Code))
+        {
+            return SessionEndpoints.Problem(StatusCodes.Status400BadRequest, "Invalid request", "New Gmail address and 6-digit verification code are required.");
+        }
+
+        var result = await lifecycleService.ConfirmEmailChangeAsync(
+            userId,
+            request.NewEmail,
+            request.Code,
+            DateTimeOffset.UtcNow,
+            cancellationToken);
+
+        if (!result.Success)
+        {
+            return MapLifecycleFailure(result);
+        }
+
+        var summary = await regService.FindCurrentUserSummaryAsync(userId, cancellationToken);
+        if (summary is null)
+        {
+            return SessionEndpoints.Problem(StatusCodes.Status401Unauthorized, "Account unavailable", "Canonical account could not be resolved.");
+        }
+
+        return Results.Ok(MapAuthUserDto(summary.Value.User, summary.Value.Organisation, summary.Value.ProjectIds));
+    }
+
+    private static async Task<IResult> ChangeMyPassword(
+        HttpContext context,
+        ChangeMyPasswordRequest? request,
+        IActiveSessionStateResolver stateResolver,
+        AccountLifecycleService lifecycleService,
+        CancellationToken cancellationToken)
+    {
+        SessionEndpoints.NoStore(context.Response);
+        var userId = await ResolveValidatedUserIdAsync(context, stateResolver, cancellationToken);
+        if (userId is null)
+        {
+            return SessionEndpoints.Problem(StatusCodes.Status401Unauthorized, "Authentication required", "A valid BuildZync session is required.");
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(request.NewPassword))
+        {
+            return SessionEndpoints.Problem(StatusCodes.Status400BadRequest, "Invalid request", "New password is required.");
+        }
+
+        var currentFamilyId = context.User.FindFirstValue("sid");
+        var result = await lifecycleService.ChangePasswordAsync(
+            userId,
+            request.CurrentPassword,
+            request.NewPassword,
+            currentFamilyId,
+            DateTimeOffset.UtcNow,
+            cancellationToken);
+
+        return result.Success
+            ? Results.Ok(new { ok = true, message = "Password updated successfully." })
+            : MapLifecycleFailure(result);
+    }
+
+    private static async Task<IResult> DeleteMyAccount(
+        HttpContext context,
+        DeleteMyAccountRequest? request,
+        IConfiguration configuration,
+        IActiveSessionStateResolver stateResolver,
+        AccountLifecycleService lifecycleService,
+        CancellationToken cancellationToken)
+    {
+        SessionEndpoints.NoStore(context.Response);
+        var userId = await ResolveValidatedUserIdAsync(context, stateResolver, cancellationToken);
+        if (userId is null)
+        {
+            return SessionEndpoints.Problem(StatusCodes.Status401Unauthorized, "Authentication required", "A valid BuildZync session is required.");
+        }
+
+        var result = await lifecycleService.DeleteAccountAsync(
+            userId,
+            request?.CurrentPassword,
+            request?.ConfirmationText,
+            isSystemAutoDelete: false,
+            DateTimeOffset.UtcNow,
+            cancellationToken);
+
+        if (!result.Success)
+        {
+            return MapLifecycleFailure(result);
+        }
+
+        SessionEndpoints.ClearRefreshCookies(context.Response, SessionEndpoints.CreateRefreshCookieOptions(configuration));
+        return Results.Ok(new { ok = true, deleted = true });
+    }
+
+    private static IResult MapLifecycleFailure(AccountLifecycleResult result)
+    {
+        var status = result.Failure switch
+        {
+            AccountLifecycleFailure.Unauthorized => StatusCodes.Status401Unauthorized,
+            AccountLifecycleFailure.Forbidden => StatusCodes.Status403Forbidden,
+            AccountLifecycleFailure.NotFound => StatusCodes.Status404NotFound,
+            AccountLifecycleFailure.Conflict => StatusCodes.Status409Conflict,
+            AccountLifecycleFailure.TooManyAttempts => StatusCodes.Status429TooManyRequests,
+            _ => StatusCodes.Status400BadRequest
+        };
+        var title = status switch
+        {
+            StatusCodes.Status401Unauthorized => "Authentication required",
+            StatusCodes.Status403Forbidden => "Action forbidden",
+            StatusCodes.Status404NotFound => "Account not found",
+            StatusCodes.Status409Conflict => "Action blocked",
+            StatusCodes.Status429TooManyRequests => "Too many attempts",
+            _ => "Invalid request"
+        };
+        return SessionEndpoints.Problem(status, title, result.ErrorMessage ?? "Request rejected.");
     }
 
     internal static async Task<IResult> ResendRegistrationOtp(
